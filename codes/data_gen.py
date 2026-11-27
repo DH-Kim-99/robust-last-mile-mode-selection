@@ -450,13 +450,13 @@ def generate_supply_chain_data(config: ProblemConfig, seed=42):
     for r in range(R):
         for k in range(K):
             if data.s_rk[(r, k)] == 1:
-                # Generate demand using: 10 * U[0.8, 3.5] = [8, 35]
+                # Nominal demand: 10 * U[0.8, 3.5], range [8, 35]
                 data.mu[(r, k)] = 10.0 * np.random.uniform(0.8, 3.5)
             else:
                 # No demand for this product
                 data.mu[(r, k)] = 0.0
 
-    # Demand deviation mu_hat_{rk} = min(mu, U[4,10])
+    # Demand deviation mu_hat_{rk} using min(mu, U[4,10]) instead of percentage
     for r in range(R):
         for k in range(K):
             if data.s_rk[(r, k)] == 1:

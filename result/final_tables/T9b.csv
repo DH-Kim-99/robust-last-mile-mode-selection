@@ -1,0 +1,5 @@
+DI_Scenario,Instances,Opt_DCs_differ_from_Best_Uniform,Opt_Plants_differ_from_Best_Uniform,All_four_same_DCs
+HD,50,12,4,0
+MD,50,18,5,0
+Mixed,50,19,5,0
+LD,50,2,0,3

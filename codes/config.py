@@ -6,23 +6,35 @@ All other modules import from this file.
 
 Used by: data_gen.py, master.py, sub.py, algo.py, main.py, main_fixed_mode.py
 Key classes:
-  - ProblemConfig: instance type (toy/full/full200), epsilon, Gamma, solver tolerances
+  - ProblemConfig: dimensions (by earlier instance type or given directly), epsilon,
+    Gamma, solver tolerances
   - DataParameters: cost ranges, capacity ranges, DI base values, demand parameters
   - SensitivityConfig: Gamma sensitivity analysis settings
 """
 
+import os
+
 class ProblemConfig:
     """Configuration class for problem dimensions and algorithm settings."""
 
-    def __init__(self, instance_type='full'):
+    def __init__(self, instance_type='full', dims=None):
         """
         Initialize problem configuration.
 
         Args:
-            instance_type: 'toy' for small test instance, 'full' for complete problem,
-                           'full200' for large-scale (R=200, 4x capacity)
+            instance_type: name of the instance set. 'toy', 'full' and 'full200'
+                           are the earlier instance types with fixed dimensions
+                           ('full200': R=200, 4x capacity). Any other name is a
+                           set made by make_instances.py and needs dims.
+            dims: (K, I, J, R) = products, candidate plants per product,
+                  candidate DCs, customer zones
         """
-        if instance_type == 'toy':
+        self.instance_type = instance_type
+        if dims is not None:
+            self.K, self.I, self.J, self.R = (int(v) for v in dims)
+            self.M = 3   # Delivery options
+            self.grid_size = 100  # Coordinate grid size
+        elif instance_type == 'toy':
             # Small test instance for verification
             self.K = 1  # Products
             self.I = 2  # Plants
@@ -31,20 +43,21 @@ class ProblemConfig:
             self.M = 2  # Transport modes
             self.grid_size = 50  # Coordinate grid size
         elif instance_type == 'full':
-            self.K = 3  # Products
-            self.I = 3  # Plants
-            self.J = 5  # DCs
+            # Full-scale problem
+            self.K = 3   # Products
+            self.I = 3   # Plants
+            self.J = 5   # DCs
             self.R = 50  # Customers
-            self.M = 3  # Transport modes
+            self.M = 3   # Transport modes
             self.grid_size = 100  # Coordinate grid size
         elif instance_type == 'full200':
             # Large-scale problem with R=200 customers
-            self.K = 3    # Products
-            self.I = 3    # Plants per product
-            self.J = 5    # DCs
-            self.R = 200  # Customers
-            self.M = 3    # Transport modes
-            self.grid_size = 100  # Coordinate grid size
+            self.K = 3    # Products (same as full)
+            self.I = 3    # Plants per product (same as full)
+            self.J = 5    # DCs (same as full)
+            self.R = 200  # Customers (4x of full)
+            self.M = 3    # Transport modes (same as full)
+            self.grid_size = 100  # Coordinate grid size (same as full)
         else:
             raise ValueError(f"Unknown instance type: {instance_type}")
 
@@ -56,7 +69,15 @@ class ProblemConfig:
             self.capacity_scale = 1.0
 
         # Algorithm parameters
-        self.epsilon = 100  # Convergence tolerance (absolute gap), fixed for all instances
+        # Convergence tolerance. A run stops when UB - LB <= tolerance(UB):
+        #   epsilon_rel  relative tolerance, a share of |UB| (default 0.2%)
+        #   epsilon      absolute tolerance, used when epsilon_rel is None
+        #                (100, the rule of the earlier runs)
+        # With the relative rule the subproblem also stops when its absolute
+        # gap is at most sp_gap_share times the tolerance.
+        self.epsilon = 100
+        self.epsilon_rel = 0.002
+        self.sp_gap_share = 0.25
         self.max_iterations = 100  # Maximum C&CG iterations
 
         # Instance-specific algorithm tuning
@@ -74,18 +95,53 @@ class ProblemConfig:
         self.gurobi_int_feas_tol = 1e-9  # Integer feasibility tolerance
         self.gurobi_opt_tol = 1e-9  # Dual feasibility tolerance
 
+        # Big-M in the master problem. False: DC capacity MC_j, as in the
+        # earlier code. True: the demand of the customer-product pair, which is
+        # a valid bound on its flow and gives a tighter LP relaxation.
+        self.tight_bigM = True
+
+        # Options that do not change optimal values:
+        #   warm_start      give the incumbent first-stage solution to each master solve
+        #                   (default off)
+        #   init_scenarios  start with a top-Gamma decrease and a top-Gamma increase
+        #                   scenario besides the nominal one (default on). The lower
+        #                   bound after the first iteration is then the value of the
+        #                   design obtained from these three scenarios alone.
+        self.warm_start = False
+        self.init_scenarios = True
+
+        # Branching priority in the master problem (default on). The solver
+        # branches first on the facility variables (y_j, x_ki), then on the
+        # delivery option of a zone (beta_rm), then on the rest. A solver
+        # setting only: the model and its optimal values are unchanged.
+        self.branch_priority = True
+
+        # Solver log: file to which the solver log of every solve of this run
+        # is appended (None: no file), and whether it is shown on the console.
+        self.gurobi_log_file = None
+        self.gurobi_log_to_console = 1
+
+        # Reference distance of the instance set (set when an instance is loaded)
+        self.d_ref = None
+
         # Uncertainty budget (configurable for sensitivity analysis)
         # Will be set externally for each run
         self.Gamma = None
 
         # Data file paths
-        import os as _os
-        self.data_file = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'data', f"data_{instance_type}.pkl")
-        self.results_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'result')
+        self.data_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', f"DH_data_{instance_type}.pkl")
+        self.results_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result')
 
         # Output settings
         self.log_console = True
         self.save_results = True
+
+    def tolerance(self, upper_bound):
+        """Convergence tolerance (absolute) for the current upper bound."""
+        if getattr(self, 'epsilon_rel', None) is None or upper_bound != upper_bound \
+                or abs(upper_bound) == float('inf'):
+            return self.epsilon
+        return self.epsilon_rel * abs(upper_bound)
 
     def set_gamma(self, gamma_value):
         """Set the uncertainty budget Gamma_k (same for all products)."""
@@ -211,9 +267,9 @@ class SensitivityConfig:
         Args:
             R: Number of customers (determines max Gamma)
         """
-        self.gamma_values = list(range(0, R + 1, max(1, R // 10)))  # Test 0, R/10, 2R/10, ..., R
-        self.output_file = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'result', 'sensitivity_results.csv')
-        self.plot_file = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'result', 'sensitivity_plot.png')
+        self.gamma_values = list(range(0, R + 1, max(1, R // 10)))  # 0, R/10, 2R/10, ..., R
+        self.output_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result', 'DH_sensitivity_results.csv')
+        self.plot_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result', 'DH_sensitivity_plot.png')
 
     def __repr__(self):
         return f"SensitivityConfig(gamma_values={self.gamma_values})"

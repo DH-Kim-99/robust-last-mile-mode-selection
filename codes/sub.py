@@ -8,7 +8,7 @@ Depends on: config.py, data_gen.py (SupplyChainData)
 Used by: algo.py (CCGAlgorithm feeds MP solution here, gets worst-case scenario back)
 
 Key flow:
-  1. Receives fixed (x, y, z, w, beta, alpha) from Master Problem solution
+  1. Receives fixed (x, y, w, beta, alpha) from Master Problem solution
   2. Maximizes adversarial profit via dual formulation
   3. Returns worst-case (eta_plus, eta_minus) and Z_SP value
 """
@@ -18,6 +18,7 @@ from gurobipy import GRB
 import numpy as np
 from data_gen import SupplyChainData
 from config import ProblemConfig
+from calibration import lastmile_unit_cost, deviation_is_proportional
 
 
 class Subproblem:
@@ -51,7 +52,6 @@ class Subproblem:
         # Dual variables
         self.pi = {}  # Plant capacity dual: pi[k,i]
         self.sigma = {}  # DC capacity dual: sigma[j]
-        self.psi = {}  # Route plant-DC dual: psi[k,i,j]
         self.phi = {}  # Route DC-customer dual: phi[k,j,r]
         self.gamma = {}  # Demand satisfaction dual: gamma[r,k]
         self.kappa = {}  # Flow balance dual: kappa[k,j]
@@ -68,7 +68,6 @@ class Subproblem:
         # Fixed first-stage solution (will be set before solving)
         self.fixed_x = None
         self.fixed_y = None
-        self.fixed_z = None
         self.fixed_w = None
         self.fixed_beta = None
         self.fixed_alpha = None
@@ -90,6 +89,9 @@ class Subproblem:
         self.model.setParam('MIPGap', self.config.gurobi_mip_gap)
         self.model.setParam('Threads', self.config.gurobi_threads)
         self.model.setParam('OutputFlag', self.config.gurobi_output_flag)
+        self.model.setParam('LogToConsole', getattr(self.config, 'gurobi_log_to_console', 1))
+        if getattr(self.config, 'gurobi_log_file', None):
+            self.model.setParam('LogFile', self.config.gurobi_log_file)
         self.model.setParam('FeasibilityTol', self.config.gurobi_feasibility_tol)
         self.model.setParam('IntFeasTol', self.config.gurobi_int_feas_tol)
         self.model.setParam('OptimalityTol', self.config.gurobi_opt_tol)
@@ -109,14 +111,6 @@ class Subproblem:
             self.sigma[j] = self.model.addVar(
                 vtype=GRB.CONTINUOUS, lb=0, name=f"sigma_{j}"
             )
-
-        # psi[k,i,j]: Route plant-DC dual (>= 0)
-        for k in range(self.K):
-            for i in range(self.I):
-                for j in range(self.J):
-                    self.psi[(k, i, j)] = self.model.addVar(
-                        vtype=GRB.CONTINUOUS, lb=0, name=f"psi_{k}_{i}_{j}"
-                    )
 
         # phi[k,j,r]: Route DC-customer dual (>= 0)
         for k in range(self.K):
@@ -250,7 +244,7 @@ class Subproblem:
         Fix first-stage variables from Master Problem solution.
 
         Args:
-            solution: dict with keys 'x', 'y', 'z', 'w', 'beta', 'alpha'
+            solution: dict with keys 'x', 'y', 'w', 'beta', 'alpha'
 
         Note: This method is called every iteration with potentially different first-stage values.
         We must remove old dual feasibility constraints (which depend on fixed_alpha)
@@ -279,7 +273,6 @@ class Subproblem:
 
         self.fixed_x = solution['x']
         self.fixed_y = solution['y']
-        self.fixed_z = solution['z']
         self.fixed_w = solution['w']
         self.fixed_beta = solution['beta']
         self.fixed_alpha = solution['alpha']
@@ -316,25 +309,25 @@ class Subproblem:
         whenever the first-stage solution changes.
         """
         # Dual feasibility for A_ij^k:
-        # pi[k,i] + sigma[j] + psi[k,i,j] + kappa[k,j] >= -h_j/2 - D1[k,i,j]*t - F[k,i]
+        # pi[k,i] + sigma[j] + kappa[k,j] >= -h_j/2 - D1[k,i,j]*t - F[k,i]
         for k in range(self.K):
             for i in range(self.I):
                 for j in range(self.J):
                     rhs = -(self.data.h[j] / 2) - self.data.D1[(k, i, j)] * self.data.t - self.data.F[(k, i)]
                     constr = self.model.addConstr(
-                        self.pi[(k, i)] + self.sigma[j] + self.psi[(k, i, j)] + self.kappa[(k, j)] >= rhs,
+                        self.pi[(k, i)] + self.sigma[j] + self.kappa[(k, j)] >= rhs,
                         name=f"dual_Aij_k{k}_i{i}_j{j}"
                     )
                     self.dual_feasibility_constrs.append(constr)
 
         # Dual feasibility for A_jr^k:
-        # phi[k,j,r] + gamma[r,k] - kappa[k,j] >= -Sum_m D2[j,r] * TC[m] * alpha[j,r,m]
+        # phi[k,j,r] + gamma[r,k] - kappa[k,j] >= -Sum_m (b + a_m * D2[j,r]) * alpha[j,r,m]
         # This RHS depends on fixed_alpha, so it changes when alpha changes
         for k in range(self.K):
             for j in range(self.J):
                 for r in range(self.R):
                     rhs = -sum(
-                        self.data.D2[(j, r)] * self.data.TC[m] * self.fixed_alpha[(j, r, m)]
+                        lastmile_unit_cost(self.data, j, r, m) * self.fixed_alpha[(j, r, m)]
                         for m in range(self.M)
                     )
                     constr = self.model.addConstr(
@@ -357,18 +350,23 @@ class Subproblem:
     def _build_objective(self):
         """Build objective function (dual objective to minimize)."""
         # Dual objective: minimize
-        # Sum_k Sum_i MP[k,i] * pi[k,i]
+        # Sum_k Sum_i MP[k,i] * x_ki * pi[k,i]   (a closed plant has no capacity)
         # + Sum_j MC[j] * sigma[j]
-        # + Sum_k Sum_i Sum_j MC[j] * z_ij * psi[k,i,j]
         # + Sum_k Sum_j Sum_r MC[j] * w_jr * phi[k,j,r]
         # + Sum_r Sum_k (Sum_m mu[r,k] * DI[m,k] * beta[r,m]) * gamma[r,k]
         # + Sum_r Sum_k mu_hat[r,k] * (p_plus[r,k] - p_minus[r,k])
 
         obj = 0
 
+        # Deviation size seen by the subproblem. The delivery options are
+        # fixed here, so the proportional form is a constant per (r,k):
+        #   additive:      mu_hat_rk
+        #   proportional:  mu_hat_rk * Sum_m DI_mk * beta_rm
+        dev = self.deviation_size()
+
         # Plant capacity term
         obj += gp.quicksum(
-            self.data.MP[(k, i)] * self.pi[(k, i)]
+            self.data.MP[(k, i)] * self.fixed_x[(k, i)] * self.pi[(k, i)]
             for k in range(self.K)
             for i in range(self.I)
         )
@@ -376,14 +374,6 @@ class Subproblem:
         # DC capacity term
         obj += gp.quicksum(
             self.data.MC[j] * self.sigma[j]
-            for j in range(self.J)
-        )
-
-        # Route plant-DC term (PRODUCT-SPECIFIC z_{kij})
-        obj += gp.quicksum(
-            self.data.MC[j] * self.fixed_z[(k, i, j)] * self.psi[(k, i, j)]
-            for k in range(self.K)
-            for i in range(self.I)
             for j in range(self.J)
         )
 
@@ -405,7 +395,7 @@ class Subproblem:
 
         # Uncertainty term (linearized): mu_hat_rk x xi_rk where xi = (eta+-eta-)xgamma
         obj += gp.quicksum(
-            self.data.mu_hat[(r, k)] * (self.p_plus[(r, k)] - self.p_minus[(r, k)])
+            dev[(r, k)] * (self.p_plus[(r, k)] - self.p_minus[(r, k)])
             for r in range(self.R)
             for k in range(self.K)
         )
@@ -416,12 +406,25 @@ class Subproblem:
         # So we need to minimize: Sx(eta+-eta-)xmu_hat + [capacity_terms + dxgamma]
         # The Sx(eta+-eta-)xmu_hat term must be added to the objective!
         obj += gp.quicksum(
-            self.data.S * self.data.mu_hat[(r, k)] * (self.eta_plus[(r, k)] - self.eta_minus[(r, k)])
+            self.data.S * dev[(r, k)] * (self.eta_plus[(r, k)] - self.eta_minus[(r, k)])
             for r in range(self.R)
             for k in range(self.K)
         )
 
         self.model.setObjective(obj, GRB.MINIMIZE)
+
+    def deviation_size(self):
+        """Deviation size per (r,k) under the fixed delivery options."""
+        dev = {}
+        proportional = deviation_is_proportional(self.data)
+        for r in range(self.R):
+            for k in range(self.K):
+                size = self.data.mu_hat[(r, k)]
+                if proportional:
+                    size *= sum(self.data.DI[(m, k)] * self.fixed_beta[(r, m)]
+                                for m in range(self.M))
+                dev[(r, k)] = size
+        return dev
 
     def solve(self):
         """
@@ -432,6 +435,7 @@ class Subproblem:
         """
         self.model.optimize()
         status = self.model.Status
+        self.last_hit_time_limit = (status == GRB.TIME_LIMIT)
 
         # Accept OPTIMAL solution
         if status == GRB.OPTIMAL:
@@ -482,6 +486,11 @@ class Subproblem:
         # Therefore: Z_SP = Sxd_nominal + model.ObjVal
 
         dual_obj = self.model.ObjVal
+        if getattr(self, 'last_hit_time_limit', False):
+            # Minimization stopped early: the incumbent value is above the true
+            # minimum, so it would overstate the lower bound of the algorithm.
+            # The solver's bound is below the true minimum and keeps it valid.
+            dual_obj = self.model.ObjBound
 
         # Calculate Sxd_nominal (constant part only)
         revenue_S_times_d_nominal = 0.0
@@ -508,8 +517,6 @@ class Subproblem:
         dual_sol = {
             'pi': {(k, i): self.pi[(k, i)].X for k in range(self.K) for i in range(self.I)},
             'sigma': {j: self.sigma[j].X for j in range(self.J)},
-            'psi': {(k, i, j): self.psi[(k, i, j)].X
-                    for k in range(self.K) for i in range(self.I) for j in range(self.J)},
             'phi': {(k, j, r): self.phi[(k, j, r)].X
                     for k in range(self.K) for j in range(self.J) for r in range(self.R)},
             'gamma': {(r, k): self.gamma[(r, k)].X for r in range(self.R) for k in range(self.K)},

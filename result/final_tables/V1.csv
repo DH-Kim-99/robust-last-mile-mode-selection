@@ -1,0 +1,11 @@
+Item,Value
+runs,4200
+Correction rerun,3
+Correction lb_recalc,13
+Correction none,4184
+instances exp_base,200
+instances exp_cost,600
+instances exp_gamma,200
+instances exp_scale,40
+instances exp_lowprem,40
+runs where Proven_raw differs from the TOL rule on raw values,1

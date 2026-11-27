@@ -75,5 +75,5 @@ class MasterProblemFixedMode(MasterProblem):
         num_alpha_fixed = self.J * self.R * (self.M - 1)
         print(f"  [FIXED MODE] Fixed {num_beta_fixed} beta variables")
         print(f"  [FIXED MODE] Fixed {num_alpha_fixed} alpha variables to 0")
-        print(f"  [FIXED MODE] Mode {self.fixed_mode} (TC={self.data.TC[self.fixed_mode]:.2f}, "
-              f"DI multipliers: {[self.data.DI[(self.fixed_mode, k)] for k in range(self.K)]})")
+        print(f"  [FIXED MODE] Mode {self.fixed_mode} "
+              f"(DI multipliers: {[self.data.DI[(self.fixed_mode, k)] for k in range(self.K)]})")

@@ -1,0 +1,64 @@
+{
+  "name": "base",
+  "dims": [
+    3,
+    5,
+    10,
+    50
+  ],
+  "dims_meaning": [
+    "products K",
+    "candidate plants per product I",
+    "candidate DCs J",
+    "customer zones R"
+  ],
+  "instances": 50,
+  "rules": {
+    "dc_share_min": 0.8,
+    "dc_share_max": 1.1,
+    "mc_cost_base": 1645.0,
+    "mp_draw_unit": 600.0,
+    "mp_cost_base": 1350.0
+  },
+  "d_ref": 22.569714249493547,
+  "d_ref_median": 22.994815039840773,
+  "sourcing_cost": 18.06726688715426,
+  "f_shift_rule": 64.43273311284574,
+  "stats": {
+    "base_demand": {
+      "mean": 1723.862522700047,
+      "min": 1361.4270611427141,
+      "max": 2064.73092840631
+    },
+    "dc_total_cap_ratio": {
+      "mean": 9.514952635820494,
+      "min": 9.069826085935578,
+      "max": 10.164290247807028
+    },
+    "dc_cap_ratio": {
+      "mean": 0.9514952635820495,
+      "min": 0.8003412350967866,
+      "max": 1.0999492364478263
+    },
+    "plant_cap_ratio": {
+      "mean": 2.2406853609322077,
+      "min": 1.507374418168821,
+      "max": 2.9973228909438348
+    },
+    "dc_fixed_cost": {
+      "mean": 9741.81333278871,
+      "min": 4834.905883565598,
+      "max": 17227.71306822553
+    },
+    "plant_fixed_cost": {
+      "mean": 4981.255620432827,
+      "min": 1943.0947955135262,
+      "max": 10830.858710257326
+    },
+    "pairs_with_demand": {
+      "mean": 80.68,
+      "min": 71.0,
+      "max": 95.0
+    }
+  }
+}

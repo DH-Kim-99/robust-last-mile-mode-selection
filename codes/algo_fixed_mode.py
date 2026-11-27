@@ -54,6 +54,7 @@ class CCGAlgorithmFixedMode(CCGAlgorithm):
         eta_minus_nominal = {(r, k): 0 for r in range(self.data.R) for k in range(self.data.K)}
         self.master.add_scenario(scenario_id=0, eta_plus=eta_plus_nominal, eta_minus=eta_minus_nominal)
         self.critical_scenarios.append((0, eta_plus_nominal, eta_minus_nominal))
+        self.add_initial_scenarios()
 
         # Create Subproblem (same as parent - subproblem doesn't need modification)
         print("Creating Subproblem...")
@@ -85,10 +86,6 @@ def print_solution_summary_fixed_mode(solution, data, fixed_mode):
     # DCs opened
     opened_dcs = [j for j in range(data.J) if solution['y'][j] > 0.5]
     print(f"DCs Opened: {opened_dcs} ({len(opened_dcs)}/{data.J})")
-
-    # Routes plant-to-DC (product-specific)
-    active_routes_ij = [(k, i, j) for (k, i, j) in solution['z'] if solution['z'][(k, i, j)] > 0.5]
-    print(f"Active Routes (Plant->DC): {len(active_routes_ij)}")
 
     # Routes DC-to-customer
     active_routes_jr = [(j, r) for (j, r) in solution['w'] if solution['w'][(j, r)] > 0.5]

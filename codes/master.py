@@ -1,7 +1,9 @@
 """
 master.py  -  Master Problem (MP) Formulation
 
-First-stage optimization: plant/DC opening, routing, mode selection, optimality cuts.
+First-stage optimization: plant/DC opening, customer assignment, delivery option, optimality cuts.
+There is no plant-DC link variable and no link fixed cost: an open plant can
+ship to every open DC.
 Gurobi MIP model. Scenarios are added dynamically by the C&CG algorithm.
 
 Depends on: config.py, data_gen.py (SupplyChainData)
@@ -19,6 +21,7 @@ from gurobipy import GRB
 import numpy as np
 from data_gen import SupplyChainData
 from config import ProblemConfig
+from calibration import lastmile_unit_cost, deviation_is_proportional
 
 
 class MasterProblem:
@@ -47,7 +50,6 @@ class MasterProblem:
         # Decision variables
         self.x = {}  # Product-specific plant opening: x[k,i]
         self.y = {}  # DC opening: y[j]
-        self.z = {}  # Product-specific plant-DC route: z[k,i,j]
         self.w = {}  # DC-Customer assignment: w[j,r]
         self.beta = {}  # Customer mode selection: beta[r,m]
         self.alpha = {}  # Mode-route combination: alpha[j,r,m]
@@ -66,6 +68,16 @@ class MasterProblem:
         self._build_network_constraints()
 
         self.model.update()
+        self._set_branch_priority()
+
+    def _set_branch_priority(self):
+        """Branch on facility openings first, then on the delivery options."""
+        if not getattr(self.config, 'branch_priority', False):
+            return
+        for var in list(self.y.values()) + list(self.x.values()):
+            var.BranchPriority = 10
+        for var in self.beta.values():
+            var.BranchPriority = 5
 
     def _configure_solver(self):
         """Configure Gurobi solver parameters."""
@@ -73,6 +85,9 @@ class MasterProblem:
         self.model.setParam('MIPGap', self.config.gurobi_mip_gap)
         self.model.setParam('Threads', self.config.gurobi_threads)
         self.model.setParam('OutputFlag', self.config.gurobi_output_flag)
+        self.model.setParam('LogToConsole', getattr(self.config, 'gurobi_log_to_console', 1))
+        if getattr(self.config, 'gurobi_log_file', None):
+            self.model.setParam('LogFile', self.config.gurobi_log_file)
         self.model.setParam('FeasibilityTol', self.config.gurobi_feasibility_tol)
         self.model.setParam('IntFeasTol', self.config.gurobi_int_feas_tol)
         self.model.setParam('OptimalityTol', self.config.gurobi_opt_tol)
@@ -87,12 +102,6 @@ class MasterProblem:
         # DC opening variables
         for j in range(self.J):
             self.y[j] = self.model.addVar(vtype=GRB.BINARY, name=f"y_{j}")
-
-        # Product-specific plant-DC route variables
-        for k in range(self.K):
-            for i in range(self.I):
-                for j in range(self.J):
-                    self.z[(k, i, j)] = self.model.addVar(vtype=GRB.BINARY, name=f"z_{k}_{i}_{j}")
 
         # DC-Customer assignment variables
         for j in range(self.J):
@@ -122,7 +131,7 @@ class MasterProblem:
         # Ordering cost: OC = Sum_j O_j * y_j
         OC = gp.quicksum(self.data.O[j] * self.y[j] for j in range(self.J))
 
-        # Fixed costs: FC = plant + DC + routes
+        # Fixed costs: FC = plant + DC
         # Plant fixed costs: Sum_k Sum_i C_plant_{ki} * x_{ki} (PRODUCT-SPECIFIC)
         plant_cost = gp.quicksum(
             self.data.C_plant[(k, i)] * self.x[(k, i)]
@@ -133,22 +142,7 @@ class MasterProblem:
         # DC fixed costs: Sum_j C_dc_j * y_j
         dc_cost = gp.quicksum(self.data.C_dc[j] * self.y[j] for j in range(self.J))
 
-        # Route fixed costs plant-to-DC: Sum_k Sum_i Sum_j L1_{kij} * z_{kij} (PRODUCT-SPECIFIC)
-        route1_cost = gp.quicksum(
-            self.data.L1[(k, i, j)] * self.z[(k, i, j)]
-            for k in range(self.K)
-            for i in range(self.I)
-            for j in range(self.J)
-        )
-
-        # Route fixed costs DC-to-customer: Sum_j Sum_r L2_{jr} * w_jr
-        route2_cost = gp.quicksum(
-            self.data.L2[(j, r)] * self.w[(j, r)]
-            for j in range(self.J)
-            for r in range(self.R)
-        )
-
-        FC = plant_cost + dc_cost + route1_cost + route2_cost
+        FC = plant_cost + dc_cost
 
         # Total objective: maximize -OC - FC + theta
         self.model.setObjective(-OC - FC + self.theta, GRB.MAXIMIZE)
@@ -187,24 +181,6 @@ class MasterProblem:
                 name=f"product_plant_k{k}"
             )
 
-        # Plant opening constraints: z_{kij} <= x_{ki}, for all k,i,j
-        for k in range(self.K):
-            for i in range(self.I):
-                for j in range(self.J):
-                    self.model.addConstr(
-                        self.z[(k, i, j)] <= self.x[(k, i)],
-                        name=f"plant_open_k{k}_i{i}_j{j}"
-                    )
-
-        # DC opening constraints for routes: z_{kij} <= y_j, for all k,i,j
-        for k in range(self.K):
-            for i in range(self.I):
-                for j in range(self.J):
-                    self.model.addConstr(
-                        self.z[(k, i, j)] <= self.y[j],
-                        name=f"dc_open_route_k{k}_i{i}_j{j}"
-                    )
-
         # DC opening constraints for customers: w_jr <= y_j, for all j,r
         for j in range(self.J):
             for r in range(self.R):
@@ -242,11 +218,48 @@ class MasterProblem:
                     self.data.mu[(r, k)] * self.data.DI[(m, k)] * self.beta[(r, m)]
                     for m in range(self.M)
                 )
-                # Uncertainty deviation: (eta+_rk^(l) - eta-_rk^(l)) * mu_hat_rk
-                uncertainty = (eta_plus[(r, k)] - eta_minus[(r, k)]) * self.data.mu_hat[(r, k)]
+                # Uncertainty deviation.
+                #   additive:      (eta+ - eta-) * mu_hat_rk
+                #   proportional:  (eta+ - eta-) * mu_hat_rk * Sum_m DI_mk * beta_rm
+                # eta is data here, so both forms are linear in beta.
+                eta_net = eta_plus[(r, k)] - eta_minus[(r, k)]
+                if deviation_is_proportional(self.data):
+                    uncertainty = eta_net * self.data.mu_hat[(r, k)] * gp.quicksum(
+                        self.data.DI[(m, k)] * self.beta[(r, m)]
+                        for m in range(self.M)
+                    )
+                else:
+                    uncertainty = eta_net * self.data.mu_hat[(r, k)]
                 d_realized[(r, k)] = nominal_expr + uncertainty
 
         print(f"    [DEBUG] Scenario {l} added (demand uses shared beta VARIABLES)")
+
+        # Upper bounds on the DC-customer flow of (r,k) in this scenario.
+        # Delivered quantity cannot exceed demand, and demand is known once
+        # the delivery option is given:
+        #   d_opt[(r,k,m)]  demand of (r,k) if option m is chosen
+        #   d_max[(r,k)]    largest of these over the options
+        # With config.tight_bigM these replace the DC capacity MC_j as big-M
+        # in the linearization and in the link activation constraint, and
+        # implied constraints are added below (DC capacity times y_j, a bound
+        # on each plant-DC flow, Sum_m X = A). The set of feasible integer
+        # solutions and all optimal values are unchanged; only the LP
+        # relaxation is tighter.
+        tight = getattr(self.config, 'tight_bigM', False)
+        d_opt, d_max = {}, {}
+        if tight:
+            for r in range(self.R):
+                for k in range(self.K):
+                    eta_net = eta_plus[(r, k)] - eta_minus[(r, k)]
+                    for m in range(self.M):
+                        if deviation_is_proportional(self.data):
+                            value = (self.data.mu[(r, k)] + eta_net * self.data.mu_hat[(r, k)]) \
+                                * self.data.DI[(m, k)]
+                        else:
+                            value = self.data.mu[(r, k)] * self.data.DI[(m, k)] \
+                                + eta_net * self.data.mu_hat[(r, k)]
+                        d_opt[(r, k, m)] = max(0.0, value)
+                    d_max[(r, k)] = max(d_opt[(r, k, m)] for m in range(self.M))
 
         # Add second-stage variables for this scenario
         for k in range(self.K):
@@ -290,10 +303,15 @@ class MasterProblem:
                         X_var = self.X[(j, r, m, k, l)]
                         alpha_var = self.alpha[(j, r, m)]
                         A_var = self.A_jr[(k, j, r, l)]
+                        if tight:
+                            M_on = min(M_j, d_opt[(r, k, m)])   # bound on X when alpha = 1
+                            M_off = min(M_j, d_max[(r, k)])     # bound on A when alpha = 0
+                        else:
+                            M_on = M_off = M_j
 
                         # X <= M * alpha
                         self.model.addConstr(
-                            X_var <= M_j * alpha_var,
+                            X_var <= M_on * alpha_var,
                             name=f"lin1_j{j}_r{r}_m{m}_k{k}_l{l}"
                         )
                         # X <= A
@@ -303,16 +321,31 @@ class MasterProblem:
                         )
                         # X >= A - M(1 - alpha)
                         self.model.addConstr(
-                            X_var >= A_var - M_j * (1 - alpha_var),
+                            X_var >= A_var - M_off * (1 - alpha_var),
                             name=f"lin3_j{j}_r{r}_m{m}_k{k}_l{l}"
                         )
 
+        # With config.tight_bigM: the flow on a link is carried by exactly one
+        # option, so Sum_m X_jrm = A_jr. This follows from X = alpha * A,
+        # Sum_m alpha_jrm = w_jr and A_jr = 0 when w_jr = 0.
+        if tight:
+            for j in range(self.J):
+                for r in range(self.R):
+                    for k in range(self.K):
+                        self.model.addConstr(
+                            gp.quicksum(self.X[(j, r, m, k, l)] for m in range(self.M))
+                            == self.A_jr[(k, j, r, l)],
+                            name=f"linsum_j{j}_r{r}_k{k}_l{l}"
+                        )
+
         # Add operational constraints for this scenario
-        # Plant capacity: Sum_j A_ij^{k(l)} <= MP_ki, for all k,i
+        # Plant capacity, available only if the plant is open:
+        # Sum_j A_ij^{k(l)} <= MP_ki * x_ki, for all k,i
         for k in range(self.K):
             for i in range(self.I):
                 self.model.addConstr(
-                    gp.quicksum(self.A_ij[(k, i, j, l)] for j in range(self.J)) <= self.data.MP[(k, i)],
+                    gp.quicksum(self.A_ij[(k, i, j, l)] for j in range(self.J))
+                    <= self.data.MP[(k, i)] * self.x[(k, i)],
                     name=f"plant_cap_k{k}_i{i}_l{l}"
                 )
 
@@ -323,25 +356,38 @@ class MasterProblem:
                     self.A_ij[(k, i, j, l)]
                     for k in range(self.K)
                     for i in range(self.I)
-                ) <= self.data.MC[j],
+                ) <= (self.data.MC[j] * self.y[j] if tight else self.data.MC[j]),
                 name=f"dc_cap_j{j}_l{l}"
             )
 
-        # Route activation plant-to-DC: A_ij^{k(l)} <= MC_j * z_{kij}, for all k,i,j (PRODUCT-SPECIFIC)
-        for k in range(self.K):
-            for i in range(self.I):
-                for j in range(self.J):
-                    self.model.addConstr(
-                        self.A_ij[(k, i, j, l)] <= self.data.MC[j] * self.z[(k, i, j)],
-                        name=f"route_ij_k{k}_i{i}_j{j}_l{l}"
-                    )
+        # With config.tight_bigM: bound on each plant-DC flow. The flow of
+        # product k from plant i to DC j is at most min(MC_j, MP_ki), and it
+        # is zero unless the plant and the DC are open. Both constraints are
+        # implied by the capacity constraints above and the flow balance; the
+        # one with y_j is added only where it is not dominated by the DC
+        # capacity constraint.
+        if tight:
+            for k in range(self.K):
+                for i in range(self.I):
+                    for j in range(self.J):
+                        M_route = min(self.data.MC[j], self.data.MP[(k, i)])
+                        self.model.addConstr(
+                            self.A_ij[(k, i, j, l)] <= M_route * self.x[(k, i)],
+                            name=f"flow_ij_x_k{k}_i{i}_j{j}_l{l}"
+                        )
+                        if self.data.MP[(k, i)] < self.data.MC[j]:
+                            self.model.addConstr(
+                                self.A_ij[(k, i, j, l)] <= M_route * self.y[j],
+                                name=f"flow_ij_y_k{k}_i{i}_j{j}_l{l}"
+                            )
 
         # Route activation DC-to-customer: A_jr^{k(l)} <= MC_j * w_jr, for all k,j,r
         for k in range(self.K):
             for j in range(self.J):
                 for r in range(self.R):
+                    M_link = min(self.data.MC[j], d_max[(r, k)]) if tight else self.data.MC[j]
                     self.model.addConstr(
-                        self.A_jr[(k, j, r, l)] <= self.data.MC[j] * self.w[(j, r)],
+                        self.A_jr[(k, j, r, l)] <= M_link * self.w[(j, r)],
                         name=f"route_jr_k{k}_j{j}_r{r}_l{l}"
                     )
 
@@ -387,9 +433,9 @@ class MasterProblem:
             for j in range(self.J)
         )
 
-        # Transportation cost (DC-to-customer): Sum_k Sum_j Sum_r Sum_m D2_jr * TC_m * X_jrm^{k(l)}
+        # Last-mile cost (DC-to-customer): Sum_k Sum_j Sum_r Sum_m (b + a_m * D2_jr) * X_jrm^{k(l)}
         TC2 = gp.quicksum(
-            self.data.D2[(j, r)] * self.data.TC[m] * self.X[(j, r, m, k, l)]
+            lastmile_unit_cost(self.data, j, r, m) * self.X[(j, r, m, k, l)]
             for k in range(self.K)
             for j in range(self.J)
             for r in range(self.R)
@@ -436,12 +482,14 @@ class MasterProblem:
         """Solve the master problem."""
         self.model.optimize()
         status = self.model.Status
+        self.last_hit_time_limit = False
 
         # Accept OPTIMAL or TIME_LIMIT with solution
         if status == GRB.OPTIMAL:
             return True
         elif status == GRB.TIME_LIMIT and self.model.SolCount > 0:
             gap_pct = self.model.MIPGap * 100
+            self.last_hit_time_limit = True
             print(f"  WARNING: Time limit reached. Using best solution found (gap: {gap_pct:.2f}%)")
             return True
         else:
@@ -462,12 +510,15 @@ class MasterProblem:
             solution = {
                 'objective': self.model.ObjVal,
                 'theta': self.theta.X,
-                'x': {(k, i): self.x[(k, i)].X for k in range(self.K) for i in range(self.I)},
-                'y': {j: self.y[j].X for j in range(self.J)},
-                'z': {(k, i, j): self.z[(k, i, j)].X for k in range(self.K) for i in range(self.I) for j in range(self.J)},
-                'w': {(j, r): self.w[(j, r)].X for j in range(self.J) for r in range(self.R)},
-                'beta': {(r, m): self.beta[(r, m)].X for r in range(self.R) for m in range(self.M)},
-                'alpha': {(j, r, m): self.alpha[(j, r, m)].X
+                # Binary variables are rounded. The solver returns values such as
+                # -1.6e-12 for a 0; passed on as they are, a negative value becomes
+                # a negative objective coefficient of a nonnegative dual variable
+                # in the subproblem, which is then reported as unbounded.
+                'x': {(k, i): float(round(self.x[(k, i)].X)) for k in range(self.K) for i in range(self.I)},
+                'y': {j: float(round(self.y[j].X)) for j in range(self.J)},
+                'w': {(j, r): float(round(self.w[(j, r)].X)) for j in range(self.J) for r in range(self.R)},
+                'beta': {(r, m): float(round(self.beta[(r, m)].X)) for r in range(self.R) for m in range(self.M)},
+                'alpha': {(j, r, m): float(round(self.alpha[(j, r, m)].X))
                          for j in range(self.J) for r in range(self.R) for m in range(self.M)}
             }
 
@@ -482,6 +533,13 @@ class MasterProblem:
             return solution
         else:
             return None
+
+    def set_start(self, solution):
+        """Give a first-stage solution to the solver as a starting point."""
+        for name, variables in (('x', self.x), ('y', self.y),
+                                ('w', self.w), ('beta', self.beta), ('alpha', self.alpha)):
+            for key, var in variables.items():
+                var.Start = round(solution[name][key])
 
     def apply_coverage_constraint(self, D_bar):
         """
@@ -503,3 +561,30 @@ class MasterProblem:
                         count += 1
         print(f"  [COVERAGE] Fixed {count} alpha variables to 0 "
               f"(out of {self.J * self.R * self.M} total)")
+
+    def apply_fastest_available(self, D_bar):
+        """
+        Rule-based policy: on every DC-customer link, allow only the fastest
+        delivery option whose coverage limit reaches the customer.
+
+        For link (j,r) the allowed option is the largest m with
+        D2[j,r] <= D_bar[m]. All other options are fixed to 0 on that link.
+        The DC assignment stays a decision, so the option a customer gets
+        follows from the DC it is assigned to.
+
+        Args:
+            D_bar: dict {m: max_distance}; D_bar[0] must be unlimited
+        """
+        count = 0
+        for j in range(self.J):
+            for r in range(self.R):
+                reachable = [m for m in range(self.M) if self.data.D2[(j, r)] <= D_bar[m]]
+                fastest = max(reachable)
+                for m in range(self.M):
+                    if m != fastest:
+                        self.alpha[(j, r, m)].ub = 0
+                        count += 1
+        self.model.update()
+        print(f"  [FASTEST AVAILABLE] Fixed {count} alpha variables to 0 "
+              f"(out of {self.J * self.R * self.M} total)")
+
