@@ -43,26 +43,22 @@ class MasterProblem:
         self.R = data.R
         self.M = data.M
 
-        # Gurobi model
         self.model = gp.Model("MasterProblem")
         self._configure_solver()
 
-        # Decision variables
-        self.x = {}  # Product-specific plant opening: x[k,i]
-        self.y = {}  # DC opening: y[j]
-        self.w = {}  # DC-Customer assignment: w[j,r]
-        self.beta = {}  # Customer mode selection: beta[r,m]
-        self.alpha = {}  # Mode-route combination: alpha[j,r,m]
-        self.theta = None  # Worst-case operational profit
+        self.x = {}
+        self.y = {}
+        self.w = {}
+        self.beta = {}
+        self.alpha = {}
+        self.theta = None
 
-        # Second-stage variables per scenario (will be added dynamically)
-        self.scenarios = []  # List of scenario data: [(scenario_id, eta_plus, eta_minus), ...]
-        self.A_ij = {}  # Plant-DC flow: A_ij[k,i,j,l]
-        self.A_jr = {}  # DC-Customer flow: A_jr[k,j,r,l]
-        self.u = {}  # Shortage: u[r,k,l]
-        self.X = {}  # Linearization variable: X[j,r,m,k,l] = alpha[j,r,m] * A_jr[k,j,r,l]
+        self.scenarios = []
+        self.A_ij = {}
+        self.A_jr = {}
+        self.u = {}
+        self.X = {}
 
-        # Build model
         self._build_variables()
         self._build_objective()
         self._build_network_constraints()
@@ -94,26 +90,21 @@ class MasterProblem:
 
     def _build_variables(self):
         """Create first-stage decision variables."""
-        # Product-specific plant opening variables
         for k in range(self.K):
             for i in range(self.I):
                 self.x[(k, i)] = self.model.addVar(vtype=GRB.BINARY, name=f"x_{k}_{i}")
 
-        # DC opening variables
         for j in range(self.J):
             self.y[j] = self.model.addVar(vtype=GRB.BINARY, name=f"y_{j}")
 
-        # DC-Customer assignment variables
         for j in range(self.J):
             for r in range(self.R):
                 self.w[(j, r)] = self.model.addVar(vtype=GRB.BINARY, name=f"w_{j}_{r}")
 
-        # Customer mode selection variables
         for r in range(self.R):
             for m in range(self.M):
                 self.beta[(r, m)] = self.model.addVar(vtype=GRB.BINARY, name=f"beta_{r}_{m}")
 
-        # Mode-route combination variables
         for j in range(self.J):
             for r in range(self.R):
                 for m in range(self.M):
@@ -121,43 +112,34 @@ class MasterProblem:
                         vtype=GRB.BINARY, name=f"alpha_{j}_{r}_{m}"
                     )
 
-        # Auxiliary variable for worst-case profit
         self.theta = self.model.addVar(
             vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, name="theta"
         )
 
     def _build_objective(self):
         """Build objective function: max -OC - FC + theta."""
-        # Ordering cost: OC = Sum_j O_j * y_j
         OC = gp.quicksum(self.data.O[j] * self.y[j] for j in range(self.J))
 
-        # Fixed costs: FC = plant + DC
-        # Plant fixed costs: Sum_k Sum_i C_plant_{ki} * x_{ki} (PRODUCT-SPECIFIC)
         plant_cost = gp.quicksum(
             self.data.C_plant[(k, i)] * self.x[(k, i)]
             for k in range(self.K)
             for i in range(self.I)
         )
 
-        # DC fixed costs: Sum_j C_dc_j * y_j
         dc_cost = gp.quicksum(self.data.C_dc[j] * self.y[j] for j in range(self.J))
 
         FC = plant_cost + dc_cost
 
-        # Total objective: maximize -OC - FC + theta
         self.model.setObjective(-OC - FC + self.theta, GRB.MAXIMIZE)
 
     def _build_network_constraints(self):
         """Build network topology constraints."""
-        # Single sourcing: each customer served by exactly one DC
-        # Sum_j w_jr = 1, for all r
         for r in range(self.R):
             self.model.addConstr(
                 gp.quicksum(self.w[(j, r)] for j in range(self.J)) == 1,
                 name=f"single_source_r{r}"
             )
 
-        # Mode selection consistency: Sum_m alpha_jrm = w_jr, for all j,r
         for j in range(self.J):
             for r in range(self.R):
                 self.model.addConstr(
@@ -165,7 +147,6 @@ class MasterProblem:
                     name=f"mode_consistency_j{j}_r{r}"
                 )
 
-        # Beta consistency: Sum_j alpha_jrm = beta_rm, for all r,m
         for r in range(self.R):
             for m in range(self.M):
                 self.model.addConstr(
@@ -173,15 +154,12 @@ class MasterProblem:
                     name=f"beta_consistency_r{r}_m{m}"
                 )
 
-        # PRODUCT-SPECIFIC PLANT CONSTRAINTS
-        # Each product must have at least one plant opened: Sum_i x_{ki} >= 1, for all k
         for k in range(self.K):
             self.model.addConstr(
                 gp.quicksum(self.x[(k, i)] for i in range(self.I)) >= 1,
                 name=f"product_plant_k{k}"
             )
 
-        # DC opening constraints for customers: w_jr <= y_j, for all j,r
         for j in range(self.J):
             for r in range(self.R):
                 self.model.addConstr(
@@ -206,22 +184,14 @@ class MasterProblem:
         l = scenario_id
         self.scenarios.append((l, eta_plus, eta_minus))
 
-        # Calculate realized demand for this scenario
-        # d_rk^(l) = Sum_m mu_rk * DI_mk * beta_rm + (eta+_rk - eta-_rk) * mu_hat_rk
-        # beta_rm is a VARIABLE (same beta for all scenarios)
 
         d_realized = {}
         for r in range(self.R):
             for k in range(self.K):
-                # Endogenous nominal demand: Sum_m mu_rk * DI_mk * beta_rm (VARIABLES!)
                 nominal_expr = gp.quicksum(
                     self.data.mu[(r, k)] * self.data.DI[(m, k)] * self.beta[(r, m)]
                     for m in range(self.M)
                 )
-                # Uncertainty deviation.
-                #   additive:      (eta+ - eta-) * mu_hat_rk
-                #   proportional:  (eta+ - eta-) * mu_hat_rk * Sum_m DI_mk * beta_rm
-                # eta is data here, so both forms are linear in beta.
                 eta_net = eta_plus[(r, k)] - eta_minus[(r, k)]
                 if deviation_is_proportional(self.data):
                     uncertainty = eta_net * self.data.mu_hat[(r, k)] * gp.quicksum(
@@ -234,17 +204,6 @@ class MasterProblem:
 
         print(f"    [DEBUG] Scenario {l} added (demand uses shared beta VARIABLES)")
 
-        # Upper bounds on the DC-customer flow of (r,k) in this scenario.
-        # Delivered quantity cannot exceed demand, and demand is known once
-        # the delivery option is given:
-        #   d_opt[(r,k,m)]  demand of (r,k) if option m is chosen
-        #   d_max[(r,k)]    largest of these over the options
-        # With config.tight_bigM these replace the DC capacity MC_j as big-M
-        # in the linearization and in the link activation constraint, and
-        # implied constraints are added below (DC capacity times y_j, a bound
-        # on each plant-DC flow, Sum_m X = A). The set of feasible integer
-        # solutions and all optimal values are unchanged; only the LP
-        # relaxation is tighter.
         tight = getattr(self.config, 'tight_bigM', False)
         d_opt, d_max = {}, {}
         if tight:
@@ -261,7 +220,6 @@ class MasterProblem:
                         d_opt[(r, k, m)] = max(0.0, value)
                     d_max[(r, k)] = max(d_opt[(r, k, m)] for m in range(self.M))
 
-        # Add second-stage variables for this scenario
         for k in range(self.K):
             for i in range(self.I):
                 for j in range(self.J):
@@ -282,7 +240,6 @@ class MasterProblem:
                     vtype=GRB.CONTINUOUS, lb=0, name=f"u_{r}_{k}_{l}"
                 )
 
-        # Add linearization variables X_jrm^{k(l)} = alpha_jrm * A_jr^{k(l)}
         for j in range(self.J):
             for r in range(self.R):
                 for m in range(self.M):
@@ -293,10 +250,8 @@ class MasterProblem:
 
         self.model.update()
 
-        # Add linearization constraints for X (Big-M method)
-        # X_jrm^{k(l)} = alpha_jrm * A_jr^{k(l)}
         for j in range(self.J):
-            M_j = self.data.MC[j]  # Big-M = DC capacity for tightness
+            M_j = self.data.MC[j]
             for r in range(self.R):
                 for m in range(self.M):
                     for k in range(self.K):
@@ -304,30 +259,24 @@ class MasterProblem:
                         alpha_var = self.alpha[(j, r, m)]
                         A_var = self.A_jr[(k, j, r, l)]
                         if tight:
-                            M_on = min(M_j, d_opt[(r, k, m)])   # bound on X when alpha = 1
-                            M_off = min(M_j, d_max[(r, k)])     # bound on A when alpha = 0
+                            M_on = min(M_j, d_opt[(r, k, m)])
+                            M_off = min(M_j, d_max[(r, k)])
                         else:
                             M_on = M_off = M_j
 
-                        # X <= M * alpha
                         self.model.addConstr(
                             X_var <= M_on * alpha_var,
                             name=f"lin1_j{j}_r{r}_m{m}_k{k}_l{l}"
                         )
-                        # X <= A
                         self.model.addConstr(
                             X_var <= A_var,
                             name=f"lin2_j{j}_r{r}_m{m}_k{k}_l{l}"
                         )
-                        # X >= A - M(1 - alpha)
                         self.model.addConstr(
                             X_var >= A_var - M_off * (1 - alpha_var),
                             name=f"lin3_j{j}_r{r}_m{m}_k{k}_l{l}"
                         )
 
-        # With config.tight_bigM: the flow on a link is carried by exactly one
-        # option, so Sum_m X_jrm = A_jr. This follows from X = alpha * A,
-        # Sum_m alpha_jrm = w_jr and A_jr = 0 when w_jr = 0.
         if tight:
             for j in range(self.J):
                 for r in range(self.R):
@@ -338,9 +287,6 @@ class MasterProblem:
                             name=f"linsum_j{j}_r{r}_k{k}_l{l}"
                         )
 
-        # Add operational constraints for this scenario
-        # Plant capacity, available only if the plant is open:
-        # Sum_j A_ij^{k(l)} <= MP_ki * x_ki, for all k,i
         for k in range(self.K):
             for i in range(self.I):
                 self.model.addConstr(
@@ -349,7 +295,6 @@ class MasterProblem:
                     name=f"plant_cap_k{k}_i{i}_l{l}"
                 )
 
-        # DC capacity: Sum_k Sum_i A_ij^{k(l)} <= MC_j, for all j
         for j in range(self.J):
             self.model.addConstr(
                 gp.quicksum(
@@ -360,12 +305,6 @@ class MasterProblem:
                 name=f"dc_cap_j{j}_l{l}"
             )
 
-        # With config.tight_bigM: bound on each plant-DC flow. The flow of
-        # product k from plant i to DC j is at most min(MC_j, MP_ki), and it
-        # is zero unless the plant and the DC are open. Both constraints are
-        # implied by the capacity constraints above and the flow balance; the
-        # one with y_j is added only where it is not dominated by the DC
-        # capacity constraint.
         if tight:
             for k in range(self.K):
                 for i in range(self.I):
@@ -381,7 +320,6 @@ class MasterProblem:
                                 name=f"flow_ij_y_k{k}_i{i}_j{j}_l{l}"
                             )
 
-        # Route activation DC-to-customer: A_jr^{k(l)} <= MC_j * w_jr, for all k,j,r
         for k in range(self.K):
             for j in range(self.J):
                 for r in range(self.R):
@@ -391,7 +329,6 @@ class MasterProblem:
                         name=f"route_jr_k{k}_j{j}_r{r}_l{l}"
                     )
 
-        # Demand satisfaction: Sum_j A_jr^{k(l)} + u_rk^{(l)} = d_rk^{(l)}, for all k,r
         for k in range(self.K):
             for r in range(self.R):
                 self.model.addConstr(
@@ -400,7 +337,6 @@ class MasterProblem:
                     name=f"demand_k{k}_r{r}_l{l}"
                 )
 
-        # Flow balance at DC: Sum_i A_ij^{k(l)} = Sum_r A_jr^{k(l)}, for all k,j
         for k in range(self.K):
             for j in range(self.J):
                 self.model.addConstr(
@@ -409,15 +345,12 @@ class MasterProblem:
                     name=f"balance_k{k}_j{j}_l{l}"
                 )
 
-        # Add optimality cut: theta <= Revenue - HC - TC - PC - SC
-        # Revenue = Sum_r Sum_k S * (d_rk - u_rk)
         revenue = gp.quicksum(
             self.data.S * (d_realized[(r, k)] - self.u[(r, k, l)])
             for r in range(self.R)
             for k in range(self.K)
         )
 
-        # Holding cost: HC = Sum_k Sum_i Sum_j (h_j/2) * A_ij^{k(l)}
         HC = gp.quicksum(
             (self.data.h[j] / 2) * self.A_ij[(k, i, j, l)]
             for k in range(self.K)
@@ -425,7 +358,6 @@ class MasterProblem:
             for j in range(self.J)
         )
 
-        # Transportation cost (plant-to-DC): Sum_k Sum_i Sum_j D1_kij * t * A_ij^{k(l)}
         TC1 = gp.quicksum(
             self.data.D1[(k, i, j)] * self.data.t * self.A_ij[(k, i, j, l)]
             for k in range(self.K)
@@ -433,7 +365,6 @@ class MasterProblem:
             for j in range(self.J)
         )
 
-        # Last-mile cost (DC-to-customer): Sum_k Sum_j Sum_r Sum_m (b + a_m * D2_jr) * X_jrm^{k(l)}
         TC2 = gp.quicksum(
             lastmile_unit_cost(self.data, j, r, m) * self.X[(j, r, m, k, l)]
             for k in range(self.K)
@@ -444,7 +375,6 @@ class MasterProblem:
 
         TC = TC1 + TC2
 
-        # Production cost: PC = Sum_k Sum_i Sum_j F_ki * A_ij^{k(l)}
         PC = gp.quicksum(
             self.data.F[(k, i)] * self.A_ij[(k, i, j, l)]
             for k in range(self.K)
@@ -452,14 +382,12 @@ class MasterProblem:
             for j in range(self.J)
         )
 
-        # Shortage cost: SC = Sum_r Sum_k SC * u_rk^{(l)}
         SC = gp.quicksum(
             self.data.SC * self.u[(r, k, l)]
             for r in range(self.R)
             for k in range(self.K)
         )
 
-        # Add optimality cut
         opt_cut_rhs = revenue - HC - TC - PC - SC
         self.model.addConstr(
             self.theta <= opt_cut_rhs,
@@ -468,7 +396,6 @@ class MasterProblem:
 
         self.model.update()
 
-        # DEBUG: Print scenario addition details
         print(f"    [DEBUG] Added scenario {l} to Master Problem:")
         print(f"    [DEBUG]   - Added {self.K * self.I * self.J} A_ij variables")
         print(f"    [DEBUG]   - Added {self.K * self.J * self.R} A_jr variables")
@@ -484,7 +411,6 @@ class MasterProblem:
         status = self.model.Status
         self.last_hit_time_limit = False
 
-        # Accept OPTIMAL or TIME_LIMIT with solution
         if status == GRB.OPTIMAL:
             return True
         elif status == GRB.TIME_LIMIT and self.model.SolCount > 0:
@@ -505,15 +431,10 @@ class MasterProblem:
         """
         status = self.model.Status
 
-        # Accept solution if OPTIMAL or TIME_LIMIT with solution
         if status == GRB.OPTIMAL or (status == GRB.TIME_LIMIT and self.model.SolCount > 0):
             solution = {
                 'objective': self.model.ObjVal,
                 'theta': self.theta.X,
-                # Binary variables are rounded. The solver returns values such as
-                # -1.6e-12 for a 0; passed on as they are, a negative value becomes
-                # a negative objective coefficient of a nonnegative dual variable
-                # in the subproblem, which is then reported as unbounded.
                 'x': {(k, i): float(round(self.x[(k, i)].X)) for k in range(self.K) for i in range(self.I)},
                 'y': {j: float(round(self.y[j].X)) for j in range(self.J)},
                 'w': {(j, r): float(round(self.w[(j, r)].X)) for j in range(self.J) for r in range(self.R)},
@@ -522,11 +443,10 @@ class MasterProblem:
                          for j in range(self.J) for r in range(self.R) for m in range(self.M)}
             }
 
-            # DEBUG: Show beta values (first few)
             print(f"  [DEBUG-MASTER] Beta values from solution (showing first 3):")
             count = 0
             for key, val in solution['beta'].items():
-                if val > 0.5 and count < 3:  # Only show active beta values
+                if val > 0.5 and count < 3:
                     print(f"  [DEBUG-MASTER]   beta{key} = {val:.4f}")
                     count += 1
 

@@ -39,41 +39,35 @@ class SupplyChainData:
         self.R = config.R
         self.M = config.M
 
-        # Economic parameters (scalars)
         self.S = None
         self.SC = None
 
-        # Cost parameters (dictionaries with appropriate indices)
-        self.C_plant = {}  # {(k,i): value}
-        self.C_dc = {}  # {j: value}
-        self.O = {}  # {j: value}
-        self.L1 = {}  # {(k,i,j): value}
-        self.L2 = {}  # {(j,r): value}
-        self.F = {}  # {(k,i): value}
-        self.h = {}  # {j: value}
-        self.t = None  # scalar
-        self.TC = {}  # {m: value}
+        self.C_plant = {}
+        self.C_dc = {}
+        self.O = {}
+        self.L1 = {}
+        self.L2 = {}
+        self.F = {}
+        self.h = {}
+        self.t = None
+        self.TC = {}
 
-        # Capacity parameters
-        self.MP = {}  # {(k,i): value}
-        self.MC = {}  # {j: value}
+        self.MP = {}
+        self.MC = {}
 
-        # Demand parameters
-        self.s_rk = {}  # {(r,k): 0/1} - binary indicator: does customer r demand product k?
-        self.mu = {}  # {(r,k): value}
-        self.mu_hat = {}  # {(r,k): value}
-        self.DI = {}  # {(m,k): value} - default DI (for backward compatibility)
-        self.DI_scenarios = {}  # {'HD': [[...], [...], [...]], 'MD': ..., 'LD': ..., 'Mixed': ...}
-        self.DI_k_params = {}  # Store k parameters for each scenario
+        self.s_rk = {}
+        self.mu = {}
+        self.mu_hat = {}
+        self.DI = {}
+        self.DI_scenarios = {}
+        self.DI_k_params = {}
 
-        # Distance matrices
-        self.D1 = {}  # {(k,i,j): value}
-        self.D2 = {}  # {(j,r): value}
+        self.D1 = {}
+        self.D2 = {}
 
-        # Coordinates (for distance calculation)
-        self.plant_coords = {}  # {(k,i): (x,y)} - Product-specific plants
-        self.dc_coords = {}  # {j: (x,y)}
-        self.customer_coords = {}  # {r: (x,y)}
+        self.plant_coords = {}
+        self.dc_coords = {}
+        self.customer_coords = {}
 
     def save(self, filepath):
         """Save data to pickle file."""
@@ -107,7 +101,6 @@ class SupplyChainData:
         possible_demands = self.R * self.K
         sparsity = (1 - total_demands / possible_demands) * 100
         print(f"  Total customer-product pairs: {total_demands}/{possible_demands} ({sparsity:.1f}% sparse)")
-        # Count how many products each customer demands on average
         demands_per_customer = [sum(self.s_rk[(r,k)] for k in range(self.K)) for r in range(self.R)]
         avg_demands = sum(demands_per_customer) / self.R
         print(f"  Average products per customer: {avg_demands:.2f}")
@@ -125,7 +118,6 @@ class SupplyChainData:
               f"max={max(self.C_dc.values()):.0f}")
         print(f"  Transport modes (TC): {[self.TC[m] for m in range(self.M)]}")
 
-        # Print DI scenarios if available
         if hasattr(self, 'DI_scenarios') and self.DI_scenarios:
             print(f"\nDemand Increase (DI) Scenarios:")
             for scenario_name in ['HD', 'MD', 'LD', 'Mixed']:
@@ -163,14 +155,12 @@ def generate_coordinates(n, grid_size, seed=None, mode='uniform'):
             coords[i] = (x, y)
 
     elif mode == 'gaussian':
-        # 2D Gaussian centered at grid center
         center = grid_size / 2
-        std = grid_size / 5  # Standard deviation
+        std = grid_size / 5
 
         x_coords = np.random.normal(center, std, n)
         y_coords = np.random.normal(center, std, n)
 
-        # Clip to grid bounds
         x_coords = np.clip(x_coords, 0, grid_size)
         y_coords = np.clip(y_coords, 0, grid_size)
 
@@ -178,11 +168,9 @@ def generate_coordinates(n, grid_size, seed=None, mode='uniform'):
             coords[i] = (float(x_coords[i]), float(y_coords[i]))
 
     elif mode == 'donut':
-        # Exclude central region (donut pattern)
         exclude_min = int(0.2 * grid_size)
         exclude_max = int(0.8 * grid_size)
 
-        # Generate all valid points in donut region
         available_points = [
             (float(x), float(y))
             for x in range(int(grid_size) + 1)
@@ -227,7 +215,7 @@ def compute_coverage_thresholds(data, scenario='no_limit'):
         return {0: float('inf'), 1: np.percentile(all_D2, 75), 2: np.percentile(all_D2, 50)}
     elif scenario == 'relaxed':
         return {0: float('inf'), 1: np.percentile(all_D2, 90), 2: np.percentile(all_D2, 75)}
-    else:  # no_limit
+    else:
         return {0: float('inf'), 1: float('inf'), 2: float('inf')}
 
 
@@ -247,7 +235,7 @@ def generate_DI_vector(k, M=3):
         list: DI values for each mode [mode_0, mode_1, ..., mode_M-1]
     """
     import math
-    base = math.sqrt(1.6)  # ~ 1.2649
+    base = math.sqrt(1.6)
     return [base ** (k * m) for m in range(M)]
 
 
@@ -292,42 +280,36 @@ def generate_DI_scenarios(K=3, M=3, seed=None):
         dict: k_params used for each scenario
     """
     if seed is not None:
-        np.random.seed(seed + 1000)  # Different seed for DI generation
+        np.random.seed(seed + 1000)
 
-    # k parameter ranges for each scenario
     k_ranges = {
-        'HD': (2/3, 1.0),      # High demand sensitivity
-        'MD': (1/3, 2/3),      # Medium demand sensitivity
-        'LD': (0.0, 1/3)       # Low demand sensitivity
+        'HD': (2/3, 1.0),
+        'MD': (1/3, 2/3),
+        'LD': (0.0, 1/3)
     }
 
     scenarios = {}
     k_params = {}
 
-    # Generate HD, MD, LD scenarios
     for scenario_type, (k_min, k_max) in k_ranges.items():
         scenario_matrix = []
         scenario_k_params = []
 
         for k in range(K):
-            # Sample k parameter for this product
             k_param = np.random.uniform(k_min, k_max)
             scenario_k_params.append(k_param)
 
-            # Generate DI vector
             DI_vector = generate_DI_vector(k_param, M)
             scenario_matrix.append(DI_vector)
 
         scenarios[scenario_type] = scenario_matrix
         k_params[scenario_type] = scenario_k_params
 
-    # Generate Mixed scenario: Product 0 from HD, Product 1 from MD, Product 2 from LD
-    # Handle cases where K < 3
     if K >= 3:
         scenarios['Mixed'] = [
-            scenarios['HD'][0],   # Product 0: High sensitivity
-            scenarios['MD'][1],   # Product 1: Medium sensitivity
-            scenarios['LD'][2]    # Product 2: Low sensitivity
+            scenarios['HD'][0],
+            scenarios['MD'][1],
+            scenarios['LD'][2]
         ]
         k_params['Mixed'] = [
             k_params['HD'][0],
@@ -336,16 +318,16 @@ def generate_DI_scenarios(K=3, M=3, seed=None):
         ]
     elif K == 2:
         scenarios['Mixed'] = [
-            scenarios['HD'][0],   # Product 0: High sensitivity
-            scenarios['LD'][1]    # Product 1: Low sensitivity
+            scenarios['HD'][0],
+            scenarios['LD'][1]
         ]
         k_params['Mixed'] = [
             k_params['HD'][0],
             k_params['LD'][1]
         ]
-    else:  # K == 1
+    else:
         scenarios['Mixed'] = [
-            scenarios['MD'][0]    # Product 0: Medium sensitivity
+            scenarios['MD'][0]
         ]
         k_params['Mixed'] = [
             k_params['MD'][0]
@@ -371,140 +353,103 @@ def generate_supply_chain_data(config: ProblemConfig, seed=42):
 
     K, I, J, R, M = config.K, config.I, config.J, config.R, config.M
 
-    # Capacity scaling factor (defaults to 1.0 for backward compatibility)
     cap_scale = getattr(config, 'capacity_scale', 1.0)
 
     print(f"Generating supply chain data for {config}...")
     if cap_scale != 1.0:
         print(f"  Capacity scaling factor: {cap_scale}x")
 
-    # ========== Scalar Parameters ==========
     data.S = params.S
     data.SC = params.SC
     data.t = params.t
 
-    # ========== Transportation Mode Costs ==========
     TC_list = params.get_TC_modes(M)
     for m in range(M):
         data.TC[m] = TC_list[m]
 
-    # ========== Demand Increase Factors ==========
-    # Generate all four DI scenarios: HD, MD, LD, Mixed
     DI_scenarios, k_params = generate_DI_scenarios(K, M, seed)
     data.DI_scenarios = DI_scenarios
     data.DI_k_params = k_params
 
-    # Set default DI to HD scenario (for backward compatibility)
     for m in range(M):
         for k in range(K):
             data.DI[(m, k)] = DI_scenarios['HD'][k][m]
 
-    # ========== Fixed Costs ==========
-    # Plant fixed costs C^plant_{ki}
     for k in range(K):
         for i in range(I):
             data.C_plant[(k, i)] = np.random.uniform(params.C_plant_min, params.C_plant_max)
 
-    # DC fixed costs C^dc_j
     for j in range(J):
         data.C_dc[j] = np.random.uniform(params.C_dc_min, params.C_dc_max)
 
-    # Ordering costs O_j
     for j in range(J):
         data.O[j] = np.random.uniform(params.O_min, params.O_max)
 
-    # Production costs F_{ki}
     for k in range(K):
         for i in range(I):
             data.F[(k, i)] = np.random.uniform(params.F_min, params.F_max)
 
-    # Holding costs h_j
     for j in range(J):
         data.h[j] = np.random.uniform(params.h_min, params.h_max)
 
-    # ========== Capacities ==========
-    # Plant capacities MP_{ki} (scaled by cap_scale for larger instances)
     for k in range(K):
         for i in range(I):
             data.MP[(k, i)] = np.random.uniform(params.MP_min * cap_scale, params.MP_max * cap_scale)
 
-    # DC capacities MC_j (scaled by cap_scale for larger instances)
     for j in range(J):
         data.MC[j] = np.random.uniform(params.MC_min * cap_scale, params.MC_max * cap_scale)
 
-    # ========== Demand Parameters ==========
-    # First generate s_rk matrix (binary indicator: does customer r demand product k?)
     s_matrix = np.random.randint(0, 2, size=(R, K))
 
-    # Ensure each customer demands at least one product
     for r in range(R):
         if np.all(s_matrix[r] == 0):
             s_matrix[r, np.random.randint(0, K)] = 1
 
-    # Store s_rk
     for r in range(R):
         for k in range(K):
             data.s_rk[(r, k)] = int(s_matrix[r, k])
 
-    # Nominal demand mu_{rk} - only non-zero where s_rk = 1
     for r in range(R):
         for k in range(K):
             if data.s_rk[(r, k)] == 1:
-                # Nominal demand: 10 * U[0.8, 3.5], range [8, 35]
                 data.mu[(r, k)] = 10.0 * np.random.uniform(0.8, 3.5)
             else:
-                # No demand for this product
                 data.mu[(r, k)] = 0.0
 
-    # Demand deviation mu_hat_{rk} using min(mu, U[4,10]) instead of percentage
     for r in range(R):
         for k in range(K):
             if data.s_rk[(r, k)] == 1:
-                # Use min(mu, uniform[4,10]) as in old_data_generation.py
                 random_bound = np.random.uniform(4, 10)
                 data.mu_hat[(r, k)] = min(data.mu[(r, k)], random_bound)
             else:
                 data.mu_hat[(r, k)] = 0.0
 
-    # ========== Coordinates and Distances ==========
-    # Generate coordinates with spatial patterns
-    # Plants: uniform distribution (PRODUCT-SPECIFIC - each product has its own set of plants)
     for k in range(K):
-        # Each product k has I independent plant locations
         plant_coords_k = generate_coordinates(I, config.grid_size, seed=seed+k*100, mode='uniform')
         for i in range(I):
             data.plant_coords[(k, i)] = plant_coords_k[i]
 
-    # DCs: donut pattern (exclude center) for better spatial distribution (SHARED across products)
     data.dc_coords = generate_coordinates(J, config.grid_size, seed=seed+1, mode='donut')
-    # Customers: Gaussian clustered around center (more realistic)
     data.customer_coords = generate_coordinates(R, config.grid_size, seed=seed+2, mode='gaussian')
 
-    # Calculate distances D1_{kij} (product k plant i to DC j)
-    # Each product has independent plant locations
     for k in range(K):
         for i in range(I):
             for j in range(J):
                 dist = euclidean_distance(data.plant_coords[(k, i)], data.dc_coords[j])
                 data.D1[(k, i, j)] = dist
 
-    # Calculate distances D2_{jr} (DC j to customer r)
     for j in range(J):
         for r in range(R):
             dist = euclidean_distance(data.dc_coords[j], data.customer_coords[r])
             data.D2[(j, r)] = dist
 
-    # ========== Route Fixed Costs ==========
-    # L1_{kij} (route cost plant-to-DC, distance-based component)
     for k in range(K):
         for i in range(I):
             for j in range(J):
                 base_cost = np.random.uniform(params.L1_min, params.L1_max)
-                # Add distance-dependent component
                 dist_component = 0.5 * data.D1[(k, i, j)]
                 data.L1[(k, i, j)] = base_cost + dist_component
 
-    # L2_{jr} (route cost DC-to-customer)
     for j in range(J):
         for r in range(R):
             base_cost = np.random.uniform(params.L2_min, params.L2_max)
@@ -517,7 +462,6 @@ def generate_supply_chain_data(config: ProblemConfig, seed=42):
 
 if __name__ == "__main__":
     """Test data generation."""
-    # Generate toy instance
     print("\n" + "="*60)
     print("GENERATING TOY INSTANCE")
     print("="*60)
@@ -526,7 +470,6 @@ if __name__ == "__main__":
     data_toy.summary()
     data_toy.save(config_toy.data_file)
 
-    # Generate full instance
     print("\n" + "="*60)
     print("GENERATING FULL INSTANCE")
     print("="*60)

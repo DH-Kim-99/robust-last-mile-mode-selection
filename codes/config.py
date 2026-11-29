@@ -32,107 +32,71 @@ class ProblemConfig:
         self.instance_type = instance_type
         if dims is not None:
             self.K, self.I, self.J, self.R = (int(v) for v in dims)
-            self.M = 3   # Delivery options
-            self.grid_size = 100  # Coordinate grid size
+            self.M = 3
+            self.grid_size = 100
         elif instance_type == 'toy':
-            # Small test instance for verification
-            self.K = 1  # Products
-            self.I = 2  # Plants
-            self.J = 2  # DCs
-            self.R = 5  # Customers
-            self.M = 2  # Transport modes
-            self.grid_size = 50  # Coordinate grid size
+            self.K = 1
+            self.I = 2
+            self.J = 2
+            self.R = 5
+            self.M = 2
+            self.grid_size = 50
         elif instance_type == 'full':
-            # Full-scale problem
-            self.K = 3   # Products
-            self.I = 3   # Plants
-            self.J = 5   # DCs
-            self.R = 50  # Customers
-            self.M = 3   # Transport modes
-            self.grid_size = 100  # Coordinate grid size
+            self.K = 3
+            self.I = 3
+            self.J = 5
+            self.R = 50
+            self.M = 3
+            self.grid_size = 100
         elif instance_type == 'full200':
-            # Large-scale problem with R=200 customers
-            self.K = 3    # Products (same as full)
-            self.I = 3    # Plants per product (same as full)
-            self.J = 5    # DCs (same as full)
-            self.R = 200  # Customers (4x of full)
-            self.M = 3    # Transport modes (same as full)
-            self.grid_size = 100  # Coordinate grid size (same as full)
+            self.K = 3
+            self.I = 3
+            self.J = 5
+            self.R = 200
+            self.M = 3
+            self.grid_size = 100
         else:
             raise ValueError(f"Unknown instance type: {instance_type}")
 
-        # Capacity scaling factor (for larger instances)
-        # full200 uses 4x capacity to match 4x customers; costs stay the same
         if instance_type == 'full200':
             self.capacity_scale = 4.0
         else:
             self.capacity_scale = 1.0
 
-        # Algorithm parameters
-        # Convergence tolerance. A run stops when UB - LB <= tolerance(UB):
-        #   epsilon_rel  relative tolerance, a share of |UB| (default 0.2%)
-        #   epsilon      absolute tolerance, used when epsilon_rel is None
-        #                (100, the rule of the earlier runs)
-        # With the relative rule the subproblem also stops when its absolute
-        # gap is at most sp_gap_share times the tolerance.
         self.epsilon = 100
         self.epsilon_rel = 0.002
         self.sp_gap_share = 0.25
-        self.max_iterations = 100  # Maximum C&CG iterations
+        self.max_iterations = 100
 
-        # Instance-specific algorithm tuning
         if instance_type == 'full200':
-            self.ccg_time_limit = 82800  # 23 hours time limit
+            self.ccg_time_limit = 82800
 
-        # Gurobi solver settings
-        self.gurobi_time_limit = 3600  # seconds per optimization
-        self.gurobi_mip_gap = 1e-4  # 0.01% MIP gap (balanced speed/accuracy)
-        self.gurobi_threads = 0  # 0 = use all available cores
-        self.gurobi_output_flag = 1  # 1 = show logs, 0 = silent
+        self.gurobi_time_limit = 3600
+        self.gurobi_mip_gap = 1e-4
+        self.gurobi_threads = 0
+        self.gurobi_output_flag = 1
 
-        # Additional solver tolerances for better convergence
-        self.gurobi_feasibility_tol = 1e-9  # Primal feasibility tolerance
-        self.gurobi_int_feas_tol = 1e-9  # Integer feasibility tolerance
-        self.gurobi_opt_tol = 1e-9  # Dual feasibility tolerance
+        self.gurobi_feasibility_tol = 1e-9
+        self.gurobi_int_feas_tol = 1e-9
+        self.gurobi_opt_tol = 1e-9
 
-        # Big-M in the master problem. False: DC capacity MC_j, as in the
-        # earlier code. True: the demand of the customer-product pair, which is
-        # a valid bound on its flow and gives a tighter LP relaxation.
         self.tight_bigM = True
 
-        # Options that do not change optimal values:
-        #   warm_start      give the incumbent first-stage solution to each master solve
-        #                   (default off)
-        #   init_scenarios  start with a top-Gamma decrease and a top-Gamma increase
-        #                   scenario besides the nominal one (default on). The lower
-        #                   bound after the first iteration is then the value of the
-        #                   design obtained from these three scenarios alone.
         self.warm_start = False
         self.init_scenarios = True
 
-        # Branching priority in the master problem (default on). The solver
-        # branches first on the facility variables (y_j, x_ki), then on the
-        # delivery option of a zone (beta_rm), then on the rest. A solver
-        # setting only: the model and its optimal values are unchanged.
         self.branch_priority = True
 
-        # Solver log: file to which the solver log of every solve of this run
-        # is appended (None: no file), and whether it is shown on the console.
         self.gurobi_log_file = None
         self.gurobi_log_to_console = 1
 
-        # Reference distance of the instance set (set when an instance is loaded)
         self.d_ref = None
 
-        # Uncertainty budget (configurable for sensitivity analysis)
-        # Will be set externally for each run
         self.Gamma = None
 
-        # Data file paths
         self.data_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', f"DH_data_{instance_type}.pkl")
         self.results_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result')
 
-        # Output settings
         self.log_console = True
         self.save_results = True
 
@@ -160,74 +124,51 @@ class DataParameters:
     These are reasonable values for a supply chain optimization problem.
     """
 
-    # Economic parameters
-    S = 150.0  # Unit selling price
-    SC = 50.0  # Unit shortage cost
+    S = 150.0
+    SC = 50.0
 
-    # Cost parameters (ranges for random generation)
-    # Plant fixed costs: C^plant_{ki}
     C_plant_min = 3500
     C_plant_max = 7000
 
-    # DC fixed costs: C^dc_j
     C_dc_min = 2000
     C_dc_max = 4000
 
-    # Ordering costs at DCs: O_j
     O_min = 3500
     O_max = 10000
 
-    # Route fixed costs plant-to-DC: L^1_{kij}
     L1_min = 1000
     L1_max = 5000
 
-    # Route fixed costs DC-to-customer: L^2_{jr}
     L2_min = 500
     L2_max = 2000
 
-    # Unit production cost: F_{ki}
     F_min = 10.0
     F_max = 30.0
 
-    # Unit holding cost at DC: h_j
     h_min = 2.0
     h_max = 8.0
 
-    # Unit transportation cost (plant to DC): t
-    t = 0.1  # per unit distance
+    t = 0.1
 
-    # Transportation cost coefficients by mode: TC_m
-    # Mode 0: slow/cheap, Mode 1: medium, Mode 2: fast/expensive
-    TC_modes = [0.05, 0.10, 0.20]  # per unit distance
+    TC_modes = [0.05, 0.10, 0.20]
 
-    # Demand increase factors by mode: DI_{mk}
-    # Faster delivery -> higher demand
-    # Shape: (M, K) - mode x product
-    # Base = sqrt(1.6) ~ 1.265, calibrated to Marino & Zotteri (2018)
     DI_base = [
-        [1.0, 1.0, 1.0],    # Mode 0: no increase
-        [1.265, 1.265, 1.265],  # Mode 1: ~27% increase (at kappa=1)
-        [1.60, 1.60, 1.60]  # Mode 2: 60% increase (at kappa=1)
+        [1.0, 1.0, 1.0],
+        [1.265, 1.265, 1.265],
+        [1.60, 1.60, 1.60]
     ]
 
-    # Capacity parameters
-    # Plant capacity: MP_{ki}
     MP_min = 900
     MP_max = 1800
 
-    # DC capacity: MC_j
     MC_min = 1500
     MC_max = 1800
 
-    # Demand parameters
-    # Nominal demand: mu_{rk} - actual generation in data_gen.py uses 10*U[0.8, 3.5] = [8, 35]
     mu_min = 8.0
     mu_max = 35.0
 
-    # Demand deviation (maximum uncertainty): mu_hat_{rk}
-    # As a fraction of nominal demand
-    mu_hat_factor_min = 0.2  # 20% of nominal
-    mu_hat_factor_max = 0.5  # 50% of nominal
+    mu_hat_factor_min = 0.2
+    mu_hat_factor_max = 0.5
 
     @classmethod
     def get_TC_modes(cls, M):
@@ -235,7 +176,6 @@ class DataParameters:
         if M <= len(cls.TC_modes):
             return cls.TC_modes[:M]
         else:
-            # Extend with linear interpolation
             return cls.TC_modes + [cls.TC_modes[-1]] * (M - len(cls.TC_modes))
 
     @classmethod
@@ -243,20 +183,16 @@ class DataParameters:
         """Get demand increase factors matrix (M x K)."""
         import numpy as np
         if M <= len(cls.DI_base) and K <= len(cls.DI_base[0]):
-            # Extract the submatrix from nested list
             sublist = [cls.DI_base[m][:K] for m in range(M)]
             return np.array(sublist)
         else:
-            # Create default matrix
             DI = np.ones((M, K))
             for m in range(M):
-                # Higher mode -> higher demand increase
                 factor = 1.0 + 0.25 * m
                 DI[m, :] = factor
             return DI
 
 
-# Sensitivity analysis settings
 class SensitivityConfig:
     """Configuration for Gamma sensitivity analysis."""
 
@@ -267,7 +203,7 @@ class SensitivityConfig:
         Args:
             R: Number of customers (determines max Gamma)
         """
-        self.gamma_values = list(range(0, R + 1, max(1, R // 10)))  # 0, R/10, 2R/10, ..., R
+        self.gamma_values = list(range(0, R + 1, max(1, R // 10)))
         self.output_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result', 'DH_sensitivity_results.csv')
         self.plot_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'result', 'DH_sensitivity_plot.png')
 

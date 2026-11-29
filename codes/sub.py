@@ -44,42 +44,31 @@ class Subproblem:
             raise ValueError("Gamma must be set in config before creating Subproblem")
         self.Gamma = config.Gamma
 
-        # Gurobi model
         self.model = gp.Model("Subproblem")
         self._configure_solver()
 
-        # Decision variables
-        # Dual variables
-        self.pi = {}  # Plant capacity dual: pi[k,i]
-        self.sigma = {}  # DC capacity dual: sigma[j]
-        self.phi = {}  # Route DC-customer dual: phi[k,j,r]
-        self.gamma = {}  # Demand satisfaction dual: gamma[r,k]
-        self.kappa = {}  # Flow balance dual: kappa[k,j]
+        self.pi = {}
+        self.sigma = {}
+        self.phi = {}
+        self.gamma = {}
+        self.kappa = {}
 
-        # Uncertainty variables
-        self.eta_plus = {}  # Demand increase: eta_plus[r,k]
-        self.eta_minus = {}  # Demand decrease: eta_minus[r,k]
+        self.eta_plus = {}
+        self.eta_minus = {}
 
-        # McCormick linearization variables
-        self.p_plus = {}  # p_plus[r,k] = eta_plus[r,k] * gamma[r,k]
-        self.p_minus = {}  # p_minus[r,k] = eta_minus[r,k] * gamma[r,k]
-        # xi[r,k] = p_plus[r,k] - p_minus[r,k]
+        self.p_plus = {}
+        self.p_minus = {}
 
-        # Fixed first-stage solution (will be set before solving)
         self.fixed_x = None
         self.fixed_y = None
         self.fixed_w = None
         self.fixed_beta = None
         self.fixed_alpha = None
 
-        # Track constraints that depend on fixed first-stage variables
-        # These will be removed and re-added when first-stage solution changes
         self.dual_feasibility_constrs = []
 
-        # Build model
         self._build_variables()
         self._build_constraints()
-        # Objective and dual feasibility will be built after fixing first-stage variables
 
         self.model.update()
 
@@ -98,21 +87,17 @@ class Subproblem:
 
     def _build_variables(self):
         """Create decision variables."""
-        # Dual variables
-        # pi[k,i]: Plant capacity dual (>= 0)
         for k in range(self.K):
             for i in range(self.I):
                 self.pi[(k, i)] = self.model.addVar(
                     vtype=GRB.CONTINUOUS, lb=0, name=f"pi_{k}_{i}"
                 )
 
-        # sigma[j]: DC capacity dual (>= 0)
         for j in range(self.J):
             self.sigma[j] = self.model.addVar(
                 vtype=GRB.CONTINUOUS, lb=0, name=f"sigma_{j}"
             )
 
-        # phi[k,j,r]: Route DC-customer dual (>= 0)
         for k in range(self.K):
             for j in range(self.J):
                 for r in range(self.R):
@@ -120,8 +105,6 @@ class Subproblem:
                         vtype=GRB.CONTINUOUS, lb=0, name=f"phi_{k}_{j}_{r}"
                     )
 
-        # gamma[r,k]: Demand satisfaction dual (unrestricted, but bounded)
-        # Bounds: gamma^L = -(S + SC), gamma^U = S
         gamma_L = -(self.data.S + self.data.SC)
         gamma_U = self.data.S
         for r in range(self.R):
@@ -130,14 +113,12 @@ class Subproblem:
                     vtype=GRB.CONTINUOUS, lb=gamma_L, ub=gamma_U, name=f"gamma_{r}_{k}"
                 )
 
-        # kappa[k,j]: Flow balance dual (unrestricted)
         for k in range(self.K):
             for j in range(self.J):
                 self.kappa[(k, j)] = self.model.addVar(
                     vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, name=f"kappa_{k}_{j}"
                 )
 
-        # Uncertainty variables (binary)
         for r in range(self.R):
             for k in range(self.K):
                 self.eta_plus[(r, k)] = self.model.addVar(
@@ -147,9 +128,6 @@ class Subproblem:
                     vtype=GRB.BINARY, name=f"eta_minus_{r}_{k}"
                 )
 
-        # McCormick linearization variables
-        # Bounds for p: based on gamma bounds and binary eta
-        # p_plus, p_minus  in  [gamma_L, gamma_U] when eta = 1, else 0
         for r in range(self.R):
             for k in range(self.K):
                 self.p_plus[(r, k)] = self.model.addVar(
@@ -161,8 +139,6 @@ class Subproblem:
 
     def _build_constraints(self):
         """Build constraints (before fixing first-stage variables)."""
-        # Uncertainty set constraints
-        # Budget constraint: Sum_r (eta_plus + eta_minus) <= Gamma, for all k
         for k in range(self.K):
             self.model.addConstr(
                 gp.quicksum(
@@ -172,7 +148,6 @@ class Subproblem:
                 name=f"budget_k{k}"
             )
 
-        # Mutual exclusivity: eta_plus + eta_minus <= 1, for all r,k
         for r in range(self.R):
             for k in range(self.K):
                 self.model.addConstr(
@@ -180,7 +155,6 @@ class Subproblem:
                     name=f"mutex_r{r}_k{k}"
                 )
 
-        # McCormick linearization for p_plus = eta_plus * gamma
         gamma_L = -(self.data.S + self.data.SC)
         gamma_U = self.data.S
 
@@ -190,50 +164,41 @@ class Subproblem:
                 gamma_var = self.gamma[(r, k)]
                 p_p = self.p_plus[(r, k)]
 
-                # p_plus >= gamma_L * eta_plus
                 self.model.addConstr(
                     p_p >= gamma_L * eta_p,
                     name=f"mc_pp1_r{r}_k{k}"
                 )
-                # p_plus <= gamma_U * eta_plus
                 self.model.addConstr(
                     p_p <= gamma_U * eta_p,
                     name=f"mc_pp2_r{r}_k{k}"
                 )
-                # p_plus >= gamma - gamma_U * (1 - eta_plus)
                 self.model.addConstr(
                     p_p >= gamma_var - gamma_U * (1 - eta_p),
                     name=f"mc_pp3_r{r}_k{k}"
                 )
-                # p_plus <= gamma - gamma_L * (1 - eta_plus)
                 self.model.addConstr(
                     p_p <= gamma_var - gamma_L * (1 - eta_p),
                     name=f"mc_pp4_r{r}_k{k}"
                 )
 
-        # McCormick linearization for p_minus = eta_minus * gamma
         for r in range(self.R):
             for k in range(self.K):
                 eta_m = self.eta_minus[(r, k)]
                 gamma_var = self.gamma[(r, k)]
                 p_m = self.p_minus[(r, k)]
 
-                # p_minus >= gamma_L * eta_minus
                 self.model.addConstr(
                     p_m >= gamma_L * eta_m,
                     name=f"mc_pm1_r{r}_k{k}"
                 )
-                # p_minus <= gamma_U * eta_minus
                 self.model.addConstr(
                     p_m <= gamma_U * eta_m,
                     name=f"mc_pm2_r{r}_k{k}"
                 )
-                # p_minus >= gamma - gamma_U * (1 - eta_minus)
                 self.model.addConstr(
                     p_m >= gamma_var - gamma_U * (1 - eta_m),
                     name=f"mc_pm3_r{r}_k{k}"
                 )
-                # p_minus <= gamma - gamma_L * (1 - eta_minus)
                 self.model.addConstr(
                     p_m <= gamma_var - gamma_L * (1 - eta_m),
                     name=f"mc_pm4_r{r}_k{k}"
@@ -250,7 +215,6 @@ class Subproblem:
         We must remove old dual feasibility constraints (which depend on fixed_alpha)
         and rebuild them with the new fixed values.
         """
-        # DEBUG: Check if beta values have changed
         beta_changed = False
         if self.fixed_beta is not None:
             for key in solution['beta']:
@@ -262,7 +226,6 @@ class Subproblem:
         if self.fixed_beta is not None:
             print(f"  [DEBUG-SUBPROBLEM] Beta values changed: {beta_changed}")
             if beta_changed:
-                # Show a few changed beta values
                 count = 0
                 for key in solution['beta']:
                     if abs(solution['beta'][key] - self.fixed_beta[key]) > 1e-6 and count < 3:
@@ -277,7 +240,6 @@ class Subproblem:
         self.fixed_beta = solution['beta']
         self.fixed_alpha = solution['alpha']
 
-        # Remove old dual feasibility constraints (they depend on fixed_alpha)
         if self.dual_feasibility_constrs:
             num_old_constrs = len(self.dual_feasibility_constrs)
             print(f"  [DEBUG-SUBPROBLEM] Removing {num_old_constrs} old dual feasibility constraints")
@@ -286,19 +248,16 @@ class Subproblem:
             self.dual_feasibility_constrs = []
             self.model.update()
 
-        # Add new dual feasibility constraints with updated fixed values
         print(f"  [DEBUG-SUBPROBLEM] Adding new dual feasibility constraints")
         self._build_dual_feasibility()
         num_new_constrs = len(self.dual_feasibility_constrs)
         print(f"  [DEBUG-SUBPROBLEM] Added {num_new_constrs} new dual feasibility constraints")
 
-        # Update objective (depends on fixed_beta)
         print(f"  [DEBUG-SUBPROBLEM] Updating objective function")
         self._build_objective()
 
         self.model.update()
 
-        # DEBUG: Show model fingerprint
         print(f"  [DEBUG-SUBPROBLEM] Model fingerprint after update: {hex(self.model.fingerprint)}")
 
     def _build_dual_feasibility(self):
@@ -308,8 +267,6 @@ class Subproblem:
         Note: These constraints depend on fixed_alpha, so they must be rebuilt
         whenever the first-stage solution changes.
         """
-        # Dual feasibility for A_ij^k:
-        # pi[k,i] + sigma[j] + kappa[k,j] >= -h_j/2 - D1[k,i,j]*t - F[k,i]
         for k in range(self.K):
             for i in range(self.I):
                 for j in range(self.J):
@@ -320,9 +277,6 @@ class Subproblem:
                     )
                     self.dual_feasibility_constrs.append(constr)
 
-        # Dual feasibility for A_jr^k:
-        # phi[k,j,r] + gamma[r,k] - kappa[k,j] >= -Sum_m (b + a_m * D2[j,r]) * alpha[j,r,m]
-        # This RHS depends on fixed_alpha, so it changes when alpha changes
         for k in range(self.K):
             for j in range(self.J):
                 for r in range(self.R):
@@ -336,9 +290,6 @@ class Subproblem:
                     )
                     self.dual_feasibility_constrs.append(constr)
 
-        # Dual feasibility for u_rk:
-        # gamma[r,k] >= -(S + SC)
-        # This is already enforced by variable bounds, but we can add explicit constraint for clarity
         for r in range(self.R):
             for k in range(self.K):
                 constr = self.model.addConstr(
@@ -349,35 +300,22 @@ class Subproblem:
 
     def _build_objective(self):
         """Build objective function (dual objective to minimize)."""
-        # Dual objective: minimize
-        # Sum_k Sum_i MP[k,i] * x_ki * pi[k,i]   (a closed plant has no capacity)
-        # + Sum_j MC[j] * sigma[j]
-        # + Sum_k Sum_j Sum_r MC[j] * w_jr * phi[k,j,r]
-        # + Sum_r Sum_k (Sum_m mu[r,k] * DI[m,k] * beta[r,m]) * gamma[r,k]
-        # + Sum_r Sum_k mu_hat[r,k] * (p_plus[r,k] - p_minus[r,k])
 
         obj = 0
 
-        # Deviation size seen by the subproblem. The delivery options are
-        # fixed here, so the proportional form is a constant per (r,k):
-        #   additive:      mu_hat_rk
-        #   proportional:  mu_hat_rk * Sum_m DI_mk * beta_rm
         dev = self.deviation_size()
 
-        # Plant capacity term
         obj += gp.quicksum(
             self.data.MP[(k, i)] * self.fixed_x[(k, i)] * self.pi[(k, i)]
             for k in range(self.K)
             for i in range(self.I)
         )
 
-        # DC capacity term
         obj += gp.quicksum(
             self.data.MC[j] * self.sigma[j]
             for j in range(self.J)
         )
 
-        # Route DC-customer term
         obj += gp.quicksum(
             self.data.MC[j] * self.fixed_w[(j, r)] * self.phi[(k, j, r)]
             for k in range(self.K)
@@ -385,7 +323,6 @@ class Subproblem:
             for r in range(self.R)
         )
 
-        # Nominal demand term
         obj += gp.quicksum(
             sum(self.data.mu[(r, k)] * self.data.DI[(m, k)] * self.fixed_beta[(r, m)]
                 for m in range(self.M)) * self.gamma[(r, k)]
@@ -393,18 +330,12 @@ class Subproblem:
             for k in range(self.K)
         )
 
-        # Uncertainty term (linearized): mu_hat_rk x xi_rk where xi = (eta+-eta-)xgamma
         obj += gp.quicksum(
             dev[(r, k)] * (self.p_plus[(r, k)] - self.p_minus[(r, k)])
             for r in range(self.R)
             for k in range(self.K)
         )
 
-        # CRITICAL: Add Sxmu_hatx(eta+-eta-) term for correct minimization over eta
-        # Subproblem minimizes: Sxd(eta) + dual_obj(eta)
-        # where d(eta) = d_nominal + (eta+-eta-)xmu_hat
-        # So we need to minimize: Sx(eta+-eta-)xmu_hat + [capacity_terms + dxgamma]
-        # The Sx(eta+-eta-)xmu_hat term must be added to the objective!
         obj += gp.quicksum(
             self.data.S * dev[(r, k)] * (self.eta_plus[(r, k)] - self.eta_minus[(r, k)])
             for r in range(self.R)
@@ -437,14 +368,9 @@ class Subproblem:
         status = self.model.Status
         self.last_hit_time_limit = (status == GRB.TIME_LIMIT)
 
-        # Accept OPTIMAL solution
         if status == GRB.OPTIMAL:
             return True
 
-        # Accept TIME_LIMIT with at least one solution found
-        # WARNING: This solution may be suboptimal
-        # Since we are MINIMIZING, suboptimal Z_SP may be LARGER than true minimum
-        # This causes LB to be over-estimated, potentially leading to negative gap
         elif status == GRB.TIME_LIMIT and self.model.SolCount > 0:
             mip_gap = self.model.MIPGap * 100
             print(f"  [!]  WARNING: Subproblem time limit reached!")
@@ -453,7 +379,6 @@ class Subproblem:
             print(f"  Note: Z_SP may be over-estimated (minimization problem)")
             return True
 
-        # Failed to solve
         else:
             return False
 
@@ -467,12 +392,10 @@ class Subproblem:
                 eta_plus: dict {(r,k): value}
                 eta_minus: dict {(r,k): value}
         """
-        # Check if we have a valid solution (OPTIMAL or TIME_LIMIT with solution)
         status = self.model.Status
         if status != GRB.OPTIMAL and not (status == GRB.TIME_LIMIT and self.model.SolCount > 0):
             return None, None, None
 
-        # Extract eta values
         eta_plus = {}
         eta_minus = {}
         for r in range(self.R):
@@ -480,19 +403,11 @@ class Subproblem:
                 eta_plus[(r, k)] = round(self.eta_plus[(r, k)].X)
                 eta_minus[(r, k)] = round(self.eta_minus[(r, k)].X)
 
-        # Z_SP calculation after adding Sxmu_hatx(eta+-eta-) to objective:
-        # model.ObjVal now includes:
-        #   capacity_terms + d_nominalxgamma + mu_hatx(eta+-eta-)xgamma + Sxmu_hatx(eta+-eta-)
-        # Therefore: Z_SP = Sxd_nominal + model.ObjVal
 
         dual_obj = self.model.ObjVal
         if getattr(self, 'last_hit_time_limit', False):
-            # Minimization stopped early: the incumbent value is above the true
-            # minimum, so it would overstate the lower bound of the algorithm.
-            # The solver's bound is below the true minimum and keeps it valid.
             dual_obj = self.model.ObjBound
 
-        # Calculate Sxd_nominal (constant part only)
         revenue_S_times_d_nominal = 0.0
         for r in range(self.R):
             for k in range(self.K):
@@ -502,8 +417,6 @@ class Subproblem:
                 )
                 revenue_S_times_d_nominal += self.data.S * d_nominal
 
-        # Z_SP = Sxd_nominal + model.ObjVal
-        # (model.ObjVal already includes Sxmu_hatx(eta+-eta-) term now)
         Z_SP = revenue_S_times_d_nominal + dual_obj
 
         return Z_SP, eta_plus, eta_minus

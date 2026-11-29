@@ -60,13 +60,8 @@ RUN_COLUMNS = ['Group', 'Run', 'Instance', 'Seed', 'DI_Scenario', 'Gamma', 'TC_S
                'Proven_raw', 'Proven', 'Correction', 'Stop_Reason', 'Iterations', 'Num_Scenarios',
                'Total_Time', 'MP_Time', 'SP_Time', 'LB_Iter1', 'Num_DCs_Opened', 'Opened_DCs',
                'Num_Plants_Opened', 'Opened_Plants', 'Share_Mode0', 'Share_Mode1', 'Share_Mode2']
-# Kept internally for table T5 only
 EXTRA_COLUMNS = ['MP_BinVars', 'MP_Constrs_First']
 
-
-# ----------------------------------------------------------------------------
-# Loading and corrections
-# ----------------------------------------------------------------------------
 
 def run_files(folder):
     """Result CSV files of single runs in a folder (no iteration files, no AppleDouble files)."""
@@ -103,7 +98,6 @@ def load_runs():
     runs = pd.concat(frames, ignore_index=True)
     runs['LB_raw'] = runs['LB']
     runs['UB_raw'] = runs['UB']
-    # Proven_raw is the flag the run wrote itself
     runs['Proven_raw'] = as_bool(runs['Proven'])
     runs['Correction'] = 'none'
     return runs
@@ -152,10 +146,6 @@ def finish_runs(runs):
     return runs
 
 
-# ----------------------------------------------------------------------------
-# Instance table
-# ----------------------------------------------------------------------------
-
 def canonical(text):
     """Comparable form of an Opened_DCs list or an Opened_Plants dict."""
     value = ast.literal_eval(str(text))
@@ -195,10 +185,8 @@ def instance_table(runs):
             row['Floor_Applied'] = False
             rows.append(row)
             continue
-        # max() keeps the first of equal values, so ties go to fm0 < fm1 < fm2
         best = max(UNIFORM, key=lambda p: by_policy[p].LB)
         fm_best_lb = by_policy[best].LB
-        # A feasible value bounds the optimum from below, so a UB below its own LB is round-off
         fm_best_ub = max(max(by_policy[p].UB, by_policy[p].LB) for p in UNIFORM)
         opt_lb = max(opt.LB, fm_best_lb)
         opt_ub = max(opt.UB, opt_lb)
@@ -225,10 +213,6 @@ def instance_table(runs):
         rows.append(row)
     return pd.DataFrame(rows)
 
-
-# ----------------------------------------------------------------------------
-# Tables
-# ----------------------------------------------------------------------------
 
 def value_block(inst):
     """Columns of T1 (also used by T2, T3, T4) for one set of instances."""
@@ -404,10 +388,6 @@ def table_t9(runs, inst):
     return a, pd.DataFrame(rows)
 
 
-# ----------------------------------------------------------------------------
-# Checks
-# ----------------------------------------------------------------------------
-
 def check_v1(runs, inst):
     rows = [{'Item': 'runs', 'Value': len(runs)}]
     for c in ['rerun', 'lb_recalc', 'none']:
@@ -505,10 +485,6 @@ def check_v4(inst):
         KEY + ['UB_optimal', 'LB_optimal', 'Fm_Best_LB', 'Best_Uniform', 'Opt_UB', 'Shortfall', 'Shortfall_pct',
                'Proven_optimal', 'Corrections']]
 
-
-# ----------------------------------------------------------------------------
-# Markdown
-# ----------------------------------------------------------------------------
 
 def fmt(value, money):
     if value is None or (isinstance(value, float) and math.isnan(value)):

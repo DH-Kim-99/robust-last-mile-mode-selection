@@ -73,10 +73,8 @@ DI_ALL = ['HD', 'MD', 'LD', 'Mixed']
 POLICIES = ['optimal', 'fm0', 'fm1', 'fm2']
 RESULT_ROOT = os.path.normpath(os.path.join(CODE_DIR, '..', 'result'))
 
-# Budget of the scale sets: one fifth of the customer zones (10 for 50 zones)
 SCALE_SETS = {'s2': 20, 's2b': 30, 's3': 20, 's3b': 30, 's4': 40, 's5': 40, 's6': 80}
 
-# Per group: default time limit per run (seconds), workers and threads
 GROUPS = {
     'speed':   dict(time_limit=1800, workers=2, threads=4),
     'stage0':  dict(time_limit=1800, workers=4, threads=4),
@@ -92,13 +90,11 @@ GROUPS = {
     'exp_lowprem': dict(time_limit=1800, workers=4, threads=4),
 }
 
-# Full experiments
-COST_LEVELS = [0.5, 1.5, 2.0]                 # exp_cost (level 1 is exp_base)
-GAMMA_SET, GAMMA_LEVELS = 's2b', [15, 30, 45, 60, 75]   # exp_gamma
-SCALE_STEPS = [('base', 10), ('s2', 20), ('s2b', 30), ('s3', 20)]   # exp_scale
-LOW_PREMIUM_REF = (2.83, 3.40, 5.94)          # exp_lowprem
+COST_LEVELS = [0.5, 1.5, 2.0]
+GAMMA_SET, GAMMA_LEVELS = 's2b', [15, 30, 45, 60, 75]
+SCALE_STEPS = [('base', 10), ('s2', 20), ('s2b', 30), ('s3', 20)]
+LOW_PREMIUM_REF = (2.83, 3.40, 5.94)
 
-# Pass rule of stage0: runs proven optimal within the time limit
 STAGE0_RULE = {'optimal': (16, 20), 'uniform': (48, 60)}
 
 
@@ -112,7 +108,6 @@ def _job(policy, instance, gamma, seed, di, overrides=None, time_limit=None):
     return {'name': name, 'args': args, 'policy': policy, 'time_limit': time_limit}
 
 
-# Overrides added to every run of the group (set from the command line)
 COMMON_OVERRIDES = {}
 
 
@@ -138,7 +133,6 @@ def _build_jobs(group, seeds=None):
         for seed, gamma, di in product(seeds or [1, 2], [20, 100], ['HD', 'LD']):
             jobs.append(_job('optimal', 'r200', gamma, seed, di, time_limit=1800))
     elif group == 'scale150':
-        # Scale steps up to 150 zones (s2, s2b, s3, s3b), Optimal, Mixed
         for name, seed in product(('s2', 's2b', 's3', 's3b'), seeds or [1]):
             jobs.append(_job('optimal', name, SCALE_SETS[name], seed, 'Mixed'))
     elif group == 'exp_base':
@@ -176,8 +170,6 @@ def parse_seeds(text):
     return [int(s) for s in text.split(',')]
 
 
-# ---------------------------------------------------------------- environment
-
 def _sha256(path):
     digest = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -207,8 +199,6 @@ def environment(args, n_jobs):
         info['physical_cores'] = psutil.cpu_count(logical=False)
         info['memory_gb'] = round(psutil.virtual_memory().total / 2 ** 30, 2)
     except Exception:
-        # psutil is not installed: physical cores unknown, memory where the
-        # system can tell it without it
         info['physical_cores'] = None
         try:
             info['memory_gb'] = round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2 ** 30, 2)
@@ -228,8 +218,6 @@ def environment(args, n_jobs):
     return info
 
 
-# -------------------------------------------------------------------- running
-
 class Progress:
     """Progress lines on the screen and in runner.log."""
 
@@ -241,13 +229,12 @@ class Progress:
         self.log_path = log_path
         self.result_dir = result_dir
         self.lock = threading.Lock()
-        self.running = {}                 # name -> start time
-        self.finished = []                # (policy, seconds)
+        self.running = {}
+        self.finished = []
         self.done = 0
         self.failed = 0
         self.start = time.time()
         self.stop = threading.Event()
-        # Run times of runs finished earlier, for the estimate
         self.earlier = self._earlier_times(jobs)
 
     def _earlier_times(self, jobs):
@@ -325,7 +312,6 @@ def _tail(path, n=12):
         return ''
 
 
-# Runs in progress (name -> process) and the flag set when the runner is stopped
 ACTIVE = {}
 STOP = threading.Event()
 
@@ -357,11 +343,8 @@ def run_one(job, cmd, result_dir, log_dir, progress):
     start_text = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     with progress.lock:
         progress.running[name] = start
-    # UTF-8 and unbuffered output, no .pyc files, whatever the console settings are
     env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8',
                PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1')
-    # The run gets its own process group, so Ctrl+C in the console reaches
-    # only the runner, which then stops the runs itself (stop_all).
     if os.name == 'nt':
         group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
     else:
@@ -374,7 +357,6 @@ def run_one(job, cmd, result_dir, log_dir, progress):
         ACTIVE.pop(name, None)
     elapsed = time.time() - start
     if STOP.is_set():
-        # Stopped by the user: not a result and not a failure
         for suffix in ('.csv', '.csv.tmp'):
             leftover = os.path.join(result_dir, name + suffix)
             if code != 0 and os.path.exists(leftover):
@@ -412,8 +394,6 @@ def write_run_record(path, record, lock):
                 writer.writeheader()
             writer.writerow(record)
 
-
-# ---------------------------------------------------------------------- check
 
 def check(group, jobs, result_dir):
     """What is there, what is missing, failures, run times, pass rule."""
@@ -505,8 +485,6 @@ def check(group, jobs, result_dir):
     print(f"\nWritten: {os.path.join(result_dir, 'check_report.txt')}")
 
 
-# ----------------------------------------------------------------------- main
-
 def main():
     parser = argparse.ArgumentParser(description='Run one group of runs')
     parser.add_argument('group', choices=sorted(GROUPS))
@@ -592,7 +570,7 @@ def main():
                 for future in as_completed(futures):
                     job = futures[future]
                     record = future.result()
-                    if record is None:      # stopped by the user
+                    if record is None:
                         continue
                     write_run_record(runs_csv, record, file_lock)
                     with progress.lock:
@@ -607,8 +585,6 @@ def main():
                     progress.say(f"finished {job['name']}: {record['status']}, "
                                  f"{record['elapsed_seconds']:.0f}s   [{progress.status_line()}]")
             except KeyboardInterrupt:
-                # Handled inside the pool block: leaving the block waits for the
-                # worker threads, so the runs must be stopped before that.
                 interrupted = True
                 progress.say("STOPPING: Ctrl+C received. Stopping the runs in progress; "
                              "they leave no result and are run again next time.")

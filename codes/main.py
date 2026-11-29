@@ -65,12 +65,9 @@ def run_single_gamma(data, config, gamma, coverage_thresholds=None, policy='opti
     else:
         ccg = CCGAlgorithm(data, config)
 
-    # A coverage limit is applied after initialize() has created the master
-    # problem and before the loop starts.
     if coverage_thresholds is not None:
         ccg.initialize()
         if policy == 'fastest':
-            # Rule: the fastest option whose coverage limit reaches the customer
             ccg.master.apply_fastest_available(coverage_thresholds)
         else:
             ccg.master.apply_coverage_constraint(coverage_thresholds)
@@ -138,14 +135,12 @@ def main(argv=None):
             os.remove(log_file)
     apply_solver_args(config, args, gurobi_log_file=log_file)
 
-    # Iteration history, written line by line during the run
     os.makedirs(args.result_dir, exist_ok=True)
     config.run_name = name
     config.iteration_file = os.path.join(args.result_dir, name + '.iter.csv')
     if os.path.exists(config.iteration_file):
         os.remove(config.iteration_file)
 
-    # Demand-increase factors and the setting (calibration.py)
     prepare_instance(data, config, args.di_scenario, args.di_func, setting)
 
     coverage_thresholds = None
@@ -167,8 +162,6 @@ def main(argv=None):
         print("\nInterrupted. No result file is written.")
         sys.exit(130)
     if 'status11' in str(results.get('stop_reason')):
-        # The solver was interrupted (Ctrl+C). The run is not a result: no
-        # result file is written, so the runner will run it again.
         print("\nInterrupted during a solve. No result file is written.")
         sys.exit(130)
 

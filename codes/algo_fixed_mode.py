@@ -29,7 +29,6 @@ class CCGAlgorithmFixedMode(CCGAlgorithm):
         """
         self.fixed_mode = fixed_mode
 
-        # Call parent constructor
         super().__init__(data, config)
 
     def initialize(self):
@@ -44,11 +43,9 @@ class CCGAlgorithmFixedMode(CCGAlgorithm):
         print(f"Convergence Tolerance: epsilon = {self.config.epsilon}")
         print("=" * 80)
 
-        # Create Master Problem with FIXED MODE
         print("Creating Master Problem (FIXED MODE)...")
         self.master = MasterProblemFixedMode(self.data, self.config, self.fixed_mode)
 
-        # Add nominal scenario (eta = 0)
         print("Adding nominal scenario (eta = 0)...")
         eta_plus_nominal = {(r, k): 0 for r in range(self.data.R) for k in range(self.data.K)}
         eta_minus_nominal = {(r, k): 0 for r in range(self.data.R) for k in range(self.data.K)}
@@ -56,7 +53,6 @@ class CCGAlgorithmFixedMode(CCGAlgorithm):
         self.critical_scenarios.append((0, eta_plus_nominal, eta_minus_nominal))
         self.add_initial_scenarios()
 
-        # Create Subproblem (same as parent - subproblem doesn't need modification)
         print("Creating Subproblem...")
         self.subproblem = Subproblem(self.data, self.config)
 
@@ -73,7 +69,6 @@ def print_solution_summary_fixed_mode(solution, data, fixed_mode):
     print(f"OPTIMAL SOLUTION SUMMARY (FIXED MODE: {fixed_mode})")
     print("=" * 80)
 
-    # Product-specific plants opened
     opened_plants_by_product = {}
     for k in range(data.K):
         opened_plants_k = [i for i in range(data.I) if solution['x'][(k, i)] > 0.5]
@@ -83,15 +78,12 @@ def print_solution_summary_fixed_mode(solution, data, fixed_mode):
     total_plants = sum(len(v) for v in opened_plants_by_product.values())
     print(f"Total Plant Openings: {total_plants}")
 
-    # DCs opened
     opened_dcs = [j for j in range(data.J) if solution['y'][j] > 0.5]
     print(f"DCs Opened: {opened_dcs} ({len(opened_dcs)}/{data.J})")
 
-    # Routes DC-to-customer
     active_routes_jr = [(j, r) for (j, r) in solution['w'] if solution['w'][(j, r)] > 0.5]
     print(f"Active Routes (DC->Customer): {len(active_routes_jr)}")
 
-    # Mode distribution (should all be fixed_mode)
     mode_counts = [0] * data.M
     for r in range(data.R):
         for m in range(data.M):
@@ -104,7 +96,6 @@ def print_solution_summary_fixed_mode(solution, data, fixed_mode):
         print(f"Mode {m}: {mode_counts[m]} customers{marker}", end="  ")
     print()
 
-    # Verify all customers use fixed mode
     if mode_counts[fixed_mode] == data.R:
         print(f"OK All {data.R} customers correctly use Mode {fixed_mode}")
     else:

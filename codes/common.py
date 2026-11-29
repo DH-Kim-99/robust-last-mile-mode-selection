@@ -31,9 +31,6 @@ DATA_DIR = os.path.join(CODE_DIR, '..', 'data')
 DATA_V2_DIR = os.path.join(CODE_DIR, '..', 'data_v2')
 
 LEGACY_TYPES = ('toy', 'full', 'full200')
-# Reference distance of the earlier instances: distance from a customer zone
-# to the nearest candidate DC, averaged over the 50 instances with |R|=50
-# (mean 28.32, median 28.31).
 LEGACY_D_REF = 28.3
 
 
@@ -100,7 +97,6 @@ def prepare_instance(data, config, di_scenario, di_func, setting):
     for k in range(config.K):
         kappa = data.DI_k_params[di_scenario][k]
         if di_func == 'linear':
-            # DI_m = 1 + 0.3 * kappa * m, same endpoint as the exponential form
             di_vec = generate_DI_vector_linear(kappa, config.M)
         else:
             di_vec = demand_factors(kappa, setting['di_mid'], config.M)
@@ -176,7 +172,6 @@ def apply_solver_args(config, args, gurobi_log_file=None):
         config.epsilon_rel = None
     elif getattr(args, 'eps_rel', None) is not None:
         config.epsilon_rel = args.eps_rel
-    # Solver log: to the console unless --quiet, to a file with --gurobi-log
     config.gurobi_log_to_console = 0 if args.quiet else 1
     config.gurobi_log_file = gurobi_log_file
     config.gurobi_output_flag = 1 if (gurobi_log_file or not args.quiet) else 0
@@ -248,9 +243,8 @@ def facility_columns(data, solution):
 def peak_memory_mb():
     """Largest memory use of this process so far, in MB (nan if not available)."""
     try:
-        import resource   # not available on Windows
+        import resource
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        # macOS reports bytes, Linux kilobytes
         return peak / (1024 * 1024) if sys.platform == 'darwin' else peak / 1024
     except ImportError:
         pass
@@ -289,7 +283,6 @@ def run_columns(data, results, config):
     row['SP_Time'] = results.get('sp_time', float('nan'))
     row['MP_TimeLimit_Hits'] = results.get('mp_time_limit_hits', 0)
     row['SP_TimeLimit_Hits'] = results.get('sp_time_limit_hits', 0)
-    # Model size: master at its first and last solve, largest subproblem
     row['MP_BinVars'] = results.get('mp_bin_vars', float('nan'))
     row['MP_Vars_First'] = results.get('mp_vars_first', float('nan'))
     row['MP_Constrs_First'] = results.get('mp_constrs_first', float('nan'))
@@ -304,9 +297,6 @@ def run_columns(data, results, config):
     row['SP_Last_MIPGap'] = results.get('sp_last_mipgap', float('nan'))
     row['Solver_MaxMem_GB'] = results.get('solver_max_mem_gb', float('nan'))
     row['Process_PeakMem_MB'] = peak_memory_mb()
-    # A run is proven optimal when UB - LB <= config.tolerance(UB). Both
-    # bounds stay valid when a solve stops at the time limit (the solver bound
-    # is used then), so the hit counts above are for information only.
     row['Proven'] = bool(results.get('converged'))
     row['Command'] = " ".join(sys.argv)
     return row

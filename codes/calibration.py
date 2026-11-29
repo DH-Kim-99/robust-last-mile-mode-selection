@@ -38,22 +38,14 @@ Last-mile unit cost on link (j,r) with option m:
     tc_scale * (tc_b + a_m * D2_jr)
 
 Presets:
-  'tre'       baseline of the revised paper (default)
-  'prestudy'  setting of the pre-study of 2026-11-23 on the earlier instances
+  'tre'       baseline setting of the paper (default)
+  'prestudy'  setting of the earlier instances
               (cost proportional to distance, middle option at 4.5 days). It
               is kept only to check that this code reproduces those results.
 
 Used by: common.py, main.py, evaluate.py, run_experiments.py
 """
 
-# Constant added to the unit production cost in the 'tre' preset.
-# Rule: for every pair (product k, candidate DC j) take the cheapest sourcing
-# cost min_i (F_ki + t * D1_kij); the constant puts the average of this cost
-# over the 50 instances of the set 'base' at 55% of the selling price
-# (gross margin 45%). make_instances.py computes it (f_shift_rule in
-# data_v2/base/set_info.json): the average sourcing cost is 18.07, so
-# 150 * 0.55 - 18.07 = 64.43, rounded to 64. The same constant is used for
-# every instance set.
 F_SHIFT_TRE = 64.0
 
 PRESETS = {
@@ -109,13 +101,10 @@ def resolve(args):
         value = getattr(args, key, None)
         if value is not None:
             setting[key] = value
-    # tc_ref and tc_a are two ways to give the same thing; the one given on
-    # the command line wins over the one of the preset.
     if getattr(args, 'tc_ref', None) is not None and getattr(args, 'tc_a', None) is None:
         setting['tc_a'] = None
     if getattr(args, 'tc_a', None) is not None:
         setting['tc_ref'] = None
-    # Three reference costs given on the command line are used as they are
     if getattr(args, 'tc_ref', None) is not None and getattr(args, 'tc_ratio', None) is None:
         setting['tc_ratio'] = 'fixed'
     setting['calib'] = args.calib
@@ -178,11 +167,9 @@ def apply_calibration(data, setting, d_ref):
     if data.M != 3:
         raise ValueError("the setting is defined for three delivery options")
 
-    # Unit production cost
     for key in data.F:
         data.F[key] = data.F[key] + setting['f_shift']
 
-    # Last-mile unit cost: tc_scale * (tc_b + a_m * distance)
     coeff = distance_coefficients(setting, d_ref, data)
     if min(coeff) < 0 or setting['tc_b'] < 0:
         raise ValueError("last-mile cost coefficients must be nonnegative")
@@ -193,7 +180,6 @@ def apply_calibration(data, setting, d_ref):
                       for j in range(data.J) for r in range(data.R) for m in range(data.M)}
     data.d_ref = d_ref
 
-    # Form of the demand deviation
     data.dev_form = setting['dev']
 
     data.calibration = dict(setting)
@@ -259,8 +245,6 @@ def csv_columns(data):
         'TC_B': setting['tc_b'],
         'TC_Ref': _text(setting['tc_ref']),
         'TC_Ratio': setting.get('tc_ratio', 'fixed'),
-        # Cost of the two faster options relative to the slowest one, at the
-        # reference distance (nan if the coefficients were given directly)
         'TC_Ratio_Mid': ((data.tc_b[1] + data.tc_a[1] * data.d_ref)
                          / (data.tc_b[0] + data.tc_a[0] * data.d_ref)),
         'TC_Ratio_Fast': ((data.tc_b[2] + data.tc_a[2] * data.d_ref)
@@ -268,7 +252,6 @@ def csv_columns(data):
         'Dev_Form': setting['dev'],
         'DI_Mid': setting['di_mid'],
         'D_Ref': setting['d_ref'],
-        # Coefficients in force (after tc_scale)
         'TC_B_Eff': data.tc_b[0],
         'TC_A0': data.tc_a[0],
         'TC_A1': data.tc_a[1],

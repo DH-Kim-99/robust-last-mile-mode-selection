@@ -47,15 +47,10 @@ import pandas as pd
 
 EPSILON = 100.0
 
-# Columns that identify an instance and its setting. Runs that agree on all of
-# these differ only in the policy.
 KEYS = ['Instance', 'Seed', 'DI_Scenario', 'Gamma', 'DI_Func', 'Coverage', 'Calib', 'F_Shift',
         'TC_Scale', 'TC_B', 'TC_Ref', 'TC_Ratio', 'Dev_Form', 'DI_Mid']
-# Columns a uniform policy does not depend on (see "Reuse of runs" above)
 INVARIANT = {'fm0': ['Coverage']}
-# CSV files in a result folder that are not run results
 NOT_RUNS = ('summary', 'evaluation', 'runs.csv', 'check_runs')
-# Columns that define a setting (everything in KEYS except the instance)
 SETTING = [k for k in KEYS if k != 'Seed']
 
 
@@ -103,7 +98,7 @@ def instance_table(df):
     for key, group in df.groupby(KEYS, dropna=False):
         runs = {row.Policy: row for row in group.itertuples()}
         if not any(p in runs for p in ('optimal', 'fastest', 'heuristic2', 'heuristic3')):
-            continue    # a setting that only supplies reused uniform-policy runs
+            continue
         row = dict(zip(KEYS, key))
         reused = []
         for policy, free in INVARIANT.items():
@@ -163,7 +158,6 @@ def setting_table(inst):
                     'Share_Mode0', 'Share_Mode1', 'Share_Mode2']:
             if col in proven.columns:
                 row[f'Mean_{col}'] = proven[col].mean()
-        # Interval averages over all instances, proven or not
         for col in ['VoD_Low', 'VoD_High']:
             if col in group.columns:
                 row[f'MeanAll_{col}'] = group[col].mean()

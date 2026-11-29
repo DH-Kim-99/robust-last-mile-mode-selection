@@ -30,10 +30,8 @@ class MasterProblemFixedMode(MasterProblem):
 
         self.fixed_mode = fixed_mode
 
-        # Call parent constructor (builds variables, objective, constraints)
         super().__init__(data, config)
 
-        # Fix mode variables after parent builds them
         self._fix_mode_variables()
 
     def _fix_mode_variables(self):
@@ -45,32 +43,24 @@ class MasterProblemFixedMode(MasterProblem):
         """
         print(f"  [FIXED MODE] Forcing transportation mode {self.fixed_mode} for all customers")
 
-        # Fix beta[r,m]: customer r uses mode m
-        # Only fixed_mode can be selected
         for r in range(self.R):
             for m in range(self.M):
                 if m == self.fixed_mode:
-                    # This mode must be selected
                     self.beta[(r, m)].lb = 1
                     self.beta[(r, m)].ub = 1
                 else:
-                    # This mode cannot be selected
                     self.beta[(r, m)].lb = 0
                     self.beta[(r, m)].ub = 0
 
-        # Fix alpha[j,r,m]: DC j serves customer r via mode m
-        # Only fixed_mode can be active (alpha[j,r,fixed_mode] = w[j,r] due to constraints)
         for j in range(self.J):
             for r in range(self.R):
                 for m in range(self.M):
                     if m != self.fixed_mode:
-                        # Non-fixed modes cannot be used
                         self.alpha[(j, r, m)].lb = 0
                         self.alpha[(j, r, m)].ub = 0
 
         self.model.update()
 
-        # Count fixed variables
         num_beta_fixed = self.R * self.M
         num_alpha_fixed = self.J * self.R * (self.M - 1)
         print(f"  [FIXED MODE] Fixed {num_beta_fixed} beta variables")

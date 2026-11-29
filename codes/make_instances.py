@@ -1,5 +1,5 @@
 """
-make_instances.py  -  Instance sets of the revised paper
+make_instances.py  -  Instance sets of the paper
 
 Writes ../data_v2/<set>/seed<n>.pkl, ../data_v2/<set>/set_info.json and
 ../data_v2/MANIFEST.csv (file list with checksums).
@@ -72,27 +72,26 @@ from config import ProblemConfig, DataParameters
 from data_gen import generate_supply_chain_data
 from common import DATA_V2_DIR
 
-# (products, candidate plants per product, candidate DCs, customer zones), instances
 SETS = {
-    'base': ((3, 5, 10, 50), 50),     # main experiments; its first 10 are scale set 1
+    'base': ((3, 5, 10, 50), 50),
     's2':   ((3, 5, 10, 100), 10),
-    's2b':  ((3, 5, 10, 150), 10),    # added 2026-11-24: steps up to 150 zones
+    's2b':  ((3, 5, 10, 150), 10),
     's3':   ((5, 5, 15, 100), 10),
     's3b':  ((5, 5, 15, 150), 10),
     's4':   ((5, 5, 20, 200), 10),
     's5':   ((8, 5, 30, 200), 10),
     's6':   ((8, 5, 30, 400), 10),
-    'r200': ((3, 5, 10, 200), 10),    # Gamma sensitivity
+    'r200': ((3, 5, 10, 200), 10),
 }
 
-DC_SHARE_MIN = 0.8        # capacity of one DC / total base demand: lower end
-DC_SHARE_MAX = 1.1        # and upper end of the uniform draw
-MC_DRAW_MEAN = 1650.0     # mean of the earlier capacity draw U(1500, 1800)
-MC_COST_BASE = 1645.0     # mean DC capacity of the earlier instances
-MP_DRAW_UNIT = 600.0      # earlier draw U(900, 1800) / 600 = U(1.5, 3.0)
-MP_COST_BASE = 1350.0     # mean of the earlier plant capacity draw U(900, 1800)
-TC_RATIO_MID = (1.5, 2.5)   # middle option cost / slowest option cost
-TC_RATIO_FAST = (3.0, 5.0)  # fastest option cost / slowest option cost
+DC_SHARE_MIN = 0.8
+DC_SHARE_MAX = 1.1
+MC_DRAW_MEAN = 1650.0
+MC_COST_BASE = 1645.0
+MP_DRAW_UNIT = 600.0
+MP_COST_BASE = 1350.0
+TC_RATIO_MID = (1.5, 2.5)
+TC_RATIO_FAST = (3.0, 5.0)
 SELLING_PRICE_SHARE = 0.55
 
 
@@ -123,35 +122,28 @@ def make_instance(set_name, dims, seed):
     base_k = {k: sum(data.mu[(r, k)] for r in range(R)) for k in range(K)}
     base_total = sum(base_k.values())
 
-    # DC capacity and DC fixed cost
     for j in range(J):
-        position = (data.MC[j] - params.MC_min) / (params.MC_max - params.MC_min)   # in [0, 1]
+        position = (data.MC[j] - params.MC_min) / (params.MC_max - params.MC_min)
         new_cap = base_total * (DC_SHARE_MIN + position * (DC_SHARE_MAX - DC_SHARE_MIN))
         factor = new_cap / MC_COST_BASE
         data.MC[j] = new_cap
         data.C_dc[j] = data.C_dc[j] * factor
         data.O[j] = data.O[j] * factor
 
-    # Plant capacity and plant fixed cost
     for k in range(K):
         for i in range(I):
             data.MP[(k, i)] = base_k[k] * (data.MP[(k, i)] / MP_DRAW_UNIT)
             data.C_plant[(k, i)] = data.C_plant[(k, i)] * (data.MP[(k, i)] / MP_COST_BASE)
 
-    # Mixed scenario for any number of products
     classes = ('HD', 'MD', 'LD')
     data.DI_scenarios['Mixed'] = [data.DI_scenarios[classes[k % 3]][k] for k in range(K)]
     data.DI_k_params['Mixed'] = [data.DI_k_params[classes[k % 3]][k] for k in range(K)]
 
-    # Cost ratios of the faster delivery options (own random stream)
     stream = np.random.RandomState(seed + 5000)
     data.tc_ratio = (1.0, stream.uniform(*TC_RATIO_MID), stream.uniform(*TC_RATIO_FAST))
 
-    # Not part of the model
     data.L1 = {}
     data.L2 = {}
-    # The configuration object holds paths of the computer that made the file
-    # and is rebuilt from set_info.json when the instance is loaded.
     data.config = None
 
     for name, value in list(vars(data).items()):

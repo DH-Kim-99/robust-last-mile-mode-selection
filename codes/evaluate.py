@@ -66,7 +66,6 @@ def instance_for(record):
         if setting.get(key) is not None:
             setting[key] = tuple(setting[key])
     prepare_instance(data, config, meta['di_scenario'], meta['di_func'], setting)
-    # The stored cost coefficients must match the rebuilt ones
     for m in range(data.M):
         if abs(data.tc_a[m] - record['tc_a'][m]) > 1e-12 or abs(data.tc_b[m] - record['tc_b'][m]) > 1e-12:
             raise RuntimeError("Rebuilt instance does not match the stored solution (cost coefficients differ)")
@@ -87,7 +86,6 @@ class SecondStage:
         self.data = data
         self.K, self.I, self.J, self.R, self.M = data.K, data.I, data.J, data.R, data.M
 
-        # A plant-DC flow exists for every open plant and every open DC
         self.links = {(k, i, j) for (k, i) in record['x'] for j in record['y']}
         self.w = set(record['w'])
         self.mode_of = {r: m for (r, m) in record['beta']}
@@ -95,7 +93,6 @@ class SecondStage:
         if len(self.mode_of) != self.R or len(self.dc_of) != self.R:
             raise RuntimeError("Every customer zone needs exactly one DC and one delivery option")
 
-        # Demand factor of the chosen option, per (r,k)
         self.di = {(r, k): data.DI[(self.mode_of[r], k)]
                    for r in range(self.R) for k in range(self.K)}
         self.proportional = deviation_is_proportional(data)
@@ -107,7 +104,6 @@ class SecondStage:
     def _build(self):
         d, mdl = self.data, self.model
 
-        # Flows exist only between open facilities
         self.A_ij = {key: mdl.addVar(lb=0, name=f"A_ij_{key}") for key in sorted(self.links)}
         self.A_jr = {(k, j, r): mdl.addVar(lb=0, name=f"A_jr_{k}_{j}_{r}")
                      for (j, r) in sorted(self.w) for k in range(self.K)}
@@ -115,13 +111,11 @@ class SecondStage:
                   for r in range(self.R) for k in range(self.K)}
         mdl.update()
 
-        # Plant capacity
         for k in range(self.K):
             for i in range(self.I):
                 flows = [self.A_ij[(k, i, j)] for j in range(self.J) if (k, i, j) in self.links]
                 if flows:
                     mdl.addConstr(gp.quicksum(flows) <= d.MP[(k, i)])
-        # DC capacity and flow balance
         for j in range(self.J):
             inflow = [self.A_ij[(k, i, j)] for k in range(self.K) for i in range(self.I)
                       if (k, i, j) in self.links]
@@ -131,7 +125,6 @@ class SecondStage:
                 into = gp.quicksum(self.A_ij[(k, i, j)] for i in range(self.I) if (k, i, j) in self.links)
                 out = gp.quicksum(self.A_jr[(k, j, r)] for r in range(self.R) if (j, r) in self.w)
                 mdl.addConstr(into == out)
-        # Demand: delivered + unmet = demand (right-hand side set per scenario)
         self.demand_constr = {}
         for r in range(self.R):
             j = self.dc_of[r]
@@ -139,7 +132,6 @@ class SecondStage:
                 self.demand_constr[(r, k)] = mdl.addConstr(
                     self.A_jr[(k, j, r)] + self.u[(r, k)] == 0.0)
 
-        # Cost expressions
         self.expr_handling = gp.quicksum((d.h[j] / 2) * v for (k, i, j), v in self.A_ij.items())
         self.expr_inbound = gp.quicksum(d.D1[(k, i, j)] * d.t * v for (k, i, j), v in self.A_ij.items())
         self.expr_production = gp.quicksum(d.F[(k, i)] * v for (k, i, j), v in self.A_ij.items())
@@ -174,7 +166,6 @@ class SecondStage:
             constr.RHS = dem[key]
         total_demand = sum(dem.values())
 
-        # Profit = S*(demand - unmet) - costs - SC*unmet. S*demand is a constant.
         self.model.setObjective(
             -(d.S + d.SC) * self.expr_unmet - self.expr_handling - self.expr_inbound
             - self.expr_production - self.expr_lastmile, GRB.MAXIMIZE)
@@ -183,8 +174,6 @@ class SecondStage:
             raise RuntimeError(f"Second-stage LP not optimal (status {self.model.Status})")
 
         unmet = self.expr_unmet.getValue()
-        # Value of one more unit of demand at (r,k): the selling price plus
-        # the dual of the demand constraint (the objective omits S * demand).
         self.unit_value = {key: d.S + constr.Pi for key, constr in self.demand_constr.items()}
         row = {
             'demand': total_demand,
@@ -211,7 +200,6 @@ def eta_from_record(record):
     return eta
 
 
-# Weight of the product-level common factor in the 'common' distribution
 COMMON_WEIGHT = 0.5
 
 
@@ -329,8 +317,6 @@ def evaluate(record, samples=0, sample_seed=0, epsilon=100.0, check=True, gamma=
 
     worst = stage.solve(eta_from_record(record))
     nominal = stage.solve({})
-    # Profit under the scenario of the sorting rule. It can never be below the
-    # true worst case; a gap of (almost) zero means the sorting rule finds it.
     sorted_eta = sorting_scenario(data, stage, record['meta']['gamma'])
     sorted_profit = stage.solve(sorted_eta)['operational_profit'] - first_stage_cost(data, record)
     worst_profit = worst['operational_profit'] - fixed
@@ -359,7 +345,6 @@ def evaluate(record, samples=0, sample_seed=0, epsilon=100.0, check=True, gamma=
         'Worst_Top_Overlap': worst_top_overlap(data, stage, record),
         'Sort_Rule_Profit': sorted_profit,
         'Sort_Rule_Gap': sorted_profit - (worst['operational_profit'] - fixed),
-        # The sorting rule gives the worst case if its profit is within epsilon
         'Sort_Rule_Match': abs(sorted_profit - worst_profit) <= epsilon,
         'Worst_Direction': ('none' if n_plus + n_minus == 0 else 'decrease' if n_plus == 0
                             else 'increase' if n_minus == 0 else 'mixed'),
@@ -374,16 +359,12 @@ def evaluate(record, samples=0, sample_seed=0, epsilon=100.0, check=True, gamma=
                  'lastmile', 'shortage_penalty']:
         summary[f'Worst_{name}'] = worst[name]
         summary[f'Nominal_{name}'] = nominal[name]
-    # Share of the nominal demand that is delivered
     summary['Nominal_Fill'] = 1.0 - nominal['unmet'] / nominal['demand']
     summary['Worst_Fill'] = 1.0 - worst['unmet'] / worst['demand']
-    # Use of the opened DC capacity under the nominal demand
     summary['Nominal_DC_Use'] = (nominal['demand'] - nominal['unmet']) / summary['DC_Capacity_Open']
-    # Logistics cost = inbound transport + DC handling + DC fixed cost + last mile
     logistics = (nominal['inbound'] + nominal['handling'] + summary['DC_Fixed_Cost']
                  + nominal['lastmile'])
     summary['Nominal_Lastmile_Share'] = nominal['lastmile'] / logistics
-    # Gross margin: revenue less production and inbound transport
     summary['Nominal_Gross_Margin'] = 1.0 - (nominal['production'] + nominal['inbound']) / nominal['revenue']
 
     if gamma is not None:
@@ -459,7 +440,6 @@ def main():
                 summary, _ = evaluate(record, args.samples, args.sample_seed,
                                       check=args.check, gamma=args.gamma, dist=args.dist)
         except Exception as error:
-            # With --all a failure is recorded and the other files are still evaluated
             if args.directory is None:
                 raise
             rows.append({'File': os.path.basename(path), 'Error': f"{type(error).__name__}: {error}"})
